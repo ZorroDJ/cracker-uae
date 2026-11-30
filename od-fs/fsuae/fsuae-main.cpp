@@ -460,7 +460,23 @@ enum {
     FSUAE_RETURN_OK = 0,
     FSUAE_RETURN_ERROR = 1,
     FSUAE_RETURN_ALREADY_RUNNING = 2,
+    FSUAE_RETURN_INSTANCE_TIMEOUT = 3,
 };
+
+static bool env_is_set(const char *name)
+{
+    const char *value = SDL_getenv(name);
+    return value != NULL && value[0] != 0 && SDL_strcmp(value, "0") != 0;
+}
+
+static bool have_display(void)
+{
+#if defined(_WIN32) || defined(__APPLE__)
+    return true;
+#else
+    return env_is_set("DISPLAY") || env_is_set("WAYLAND_DISPLAY");
+#endif
+}
 
 // How long the main thread waits for the Python (UI) thread to end before exiting anyway.
 #define PYTHON_THREAD_STOP_TIMEOUT_NS SDL_MS_TO_NS(10000)
@@ -511,9 +527,16 @@ static void show_python_thread_error(void)
 // returns its exit code.
 static int run_fs_uae(int argc, char *argv[])
 {
-    // Consume cracker-uae debug server options before the Python UI parses argv. The C
-    // debug server reads these settings from the environment.
+    // Consume cracker-uae debug server and instance lock options before the Python UI parses
+    // argv. The C debug server reads these settings from the environment.
     {
+        const char *instance_lock = SDL_getenv("CRACKER_UAE_INSTANCE_LOCK");
+        const char *instance_name = SDL_getenv("CRACKER_UAE_INSTANCE_NAME");
+        bool replace_existing = env_is_set("CRACKER_UAE_REPLACE_EXISTING");
+        bool no_message_box = env_is_set("CRACKER_UAE_NO_MESSAGE_BOX");
+        int instance_wait = SDL_atoi(SDL_getenv("CRACKER_UAE_INSTANCE_WAIT")
+                                         ? SDL_getenv("CRACKER_UAE_INSTANCE_WAIT")
+                                         : "0");
         int out = 1;
         for (int i = 1; i < argc; i++) {
             if (strcmp(argv[i], "--debug_server") == 0 ||
@@ -527,30 +550,105 @@ static int run_fs_uae(int argc, char *argv[])
                 SDL_setenv_unsafe("CRACKER_UAE_DEBUG_SERVER_PORT", argv[i] + 20, 1);
             } else if (strncmp(argv[i], "--debug-server-port=", 20) == 0) {
                 SDL_setenv_unsafe("CRACKER_UAE_DEBUG_SERVER_PORT", argv[i] + 20, 1);
+            } else if (strcmp(argv[i], "--replace-existing") == 0) {
+                replace_existing = true;
+            } else if (strcmp(argv[i], "--no-message-box") == 0) {
+                no_message_box = true;
+            } else if (strcmp(argv[i], "--no-instance-lock") == 0) {
+                instance_lock = "none";
+            } else if (strcmp(argv[i], "--instance-lock") == 0) {
+                instance_lock = "port";
+            } else if (strncmp(argv[i], "--instance-lock=", 16) == 0) {
+                instance_lock = argv[i] + 16;
+            } else if (strncmp(argv[i], "--instance-name=", 16) == 0) {
+                instance_name = argv[i] + 16;
+            } else if (strncmp(argv[i], "--instance-wait=", 16) == 0) {
+                instance_wait = SDL_atoi(argv[i] + 16);
             } else {
                 argv[out++] = argv[i];
             }
         }
         argc = out;
         argv[argc] = NULL;
+
+        if (instance_wait < 0) {
+            instance_wait = 0;
+        } else if (instance_wait > 300) {
+            instance_wait = 300;
+        }
+
+        const char *debug_port = SDL_getenv("CRACKER_UAE_DEBUG_SERVER_PORT");
+        bool debug_enabled = env_is_set("CRACKER_UAE_DEBUG_SERVER") ||
+                             (debug_port != NULL && debug_port[0] != 0);
+        if (instance_lock != NULL && instance_lock[0] == 0) {
+            instance_lock = NULL;
+        }
+        if (instance_lock == NULL) {
+            if (debug_enabled) {
+                // Port 0 asks for an ephemeral port, so every such session is its own.
+                instance_lock = (debug_port && strcmp(debug_port, "0") == 0) ? "none" : "port";
+            } else {
+                instance_lock = "app";
+            }
+        }
+        no_message_box = no_message_box || debug_enabled || !have_display();
+
+        // A debug server pair (an AI run, typically) shares the lock by its port, so that sessions
+        // on different ports can run together, and the user does not have to pass --instance-lock.
+        char lock_name[128];
+        const char *lock = NULL;
+        if (strcmp(instance_lock, "none") != 0) {
+            if (strcmp(instance_lock, "app") == 0) {
+                lock = "FS-UAE";
+            } else if (strcmp(instance_lock, "port") == 0) {
+                if (!debug_port || !debug_port[0]) {
+                    // The server's default port.
+                    lock = "FS-UAE-debug";
+                } else if (strcmp(debug_port, "0") == 0) {
+                    // An ephemeral port: every such session is its own.
+                    lock = NULL;
+                } else {
+                    snprintf(lock_name, sizeof(lock_name), "FS-UAE-debug-%s", debug_port);
+                    lock = lock_name;
+                }
+            } else if (strcmp(instance_lock, "name") == 0) {
+                snprintf(lock_name, sizeof(lock_name), "FS-UAE-%s",
+                         instance_name && instance_name[0] ? instance_name : "custom");
+                lock = lock_name;
+            } else {
+                // Treated as a name itself.
+                snprintf(lock_name, sizeof(lock_name), "FS-UAE-%s", instance_lock);
+                lock = lock_name;
+            }
+        }
+
+        // Might reconsider this (or make it optional), but for now, let's check if FS-UAE is
+        // already running (under the same lock), and fail if it is.
+        SDL_Log("Instance lock: %s (replace: %s, wait: %d s)", lock ? lock : "none",
+                replace_existing ? "yes" : "no", instance_wait);
+        fsapp_instance_result_t instance_result =
+            lock ? fsapp_instance_acquire_lock_ex(lock, instance_wait, replace_existing)
+                 : FSAPP_INSTANCE_OK;
+        if (instance_result == FSAPP_INSTANCE_ALREADY_RUNNING ||
+            instance_result == FSAPP_INSTANCE_TIMEOUT) {
+            bool timeout = instance_result == FSAPP_INSTANCE_TIMEOUT;
+            SDL_Log("FS-UAE is already running (lock: %s)", lock);
+            if (!no_message_box) {
+                SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, "FS-UAE",
+                                         timeout ? "FS-UAE is already running (lock timeout)"
+                                                 : "FS-UAE is already running",
+                                         NULL);
+            }
+            return timeout ? FSUAE_RETURN_INSTANCE_TIMEOUT : FSUAE_RETURN_ALREADY_RUNNING;
+        } else if (instance_result == FSAPP_INSTANCE_ERROR) {
+            SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Error occured during instance locking");
+            // Continue anyway
+        }
     }
 
     fsuae_extras_run(argc, argv);
 
     SDL_Log("%s starting...", fsuae_buildinfo_get_version_string());
-
-    // Might reconsider this (or make it optional), but for now, let's check if FS-UAE is already
-    // running, and fail with a message box it if is.
-
-    fsapp_instance_result_t instance_result = fsapp_instance_acquire_lock("FS-UAE");
-    if (instance_result == FSAPP_INSTANCE_ALREADY_RUNNING) {
-        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, "FS-UAE", "FS-UAE is already running",
-                                 NULL);
-        return FSUAE_RETURN_ALREADY_RUNNING;
-    } else if (instance_result == FSAPP_INSTANCE_ERROR) {
-        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Error occured during single instance locking");
-        // Continue anyway
-    }
 
     // The timing trace (FS_TRACE_FILE), before the other threads start. It names the process with
     // the app's name from SDL's app metadata.
@@ -626,9 +724,6 @@ static int run_fs_uae(int argc, char *argv[])
     // The other threads have stopped (or were given up on), so the trace can end.
     FS_QuitTrace();
 
-    // FIXME: Maybe release the lock now that the emulation thread is stopped
-    // fsapp_instance_release_lock();
-
     // fsapp stopped FS-UAE because of an error it cannot run with (such as no OpenGL 2.1). The UI
     // thread may have failed after that, so this is shown first.
     if (fsapp_main_get_error() != NULL) {
@@ -661,6 +756,7 @@ int main(int argc, char *argv[])
     fsuae_buildinfo_log_header();
 
     int result = run_fs_uae(argc, argv);
+    fsapp_instance_release_lock();
 
     // Last, after the other threads (and the timing trace's writer) have ended.
     FS_QuitLog();

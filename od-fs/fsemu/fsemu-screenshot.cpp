@@ -637,23 +637,26 @@ static void fsemu_debug_server_init(void)
     if (started) {
         return;
     }
-    int port = fsemu_option_int_default(FSEMU_OPTION_DEBUG_SERVER_PORT, 0);
-    int enabled = fsemu_option_enabled(FSEMU_OPTION_DEBUG_SERVER) || port > 0;
+    // The environment carries what the C side consumed before the Python UI parsed argv; the
+    // option is read for the UI's own start (it sets debug_server_port=0 for an ephemeral port).
+    int port = -1;
+    bool enabled = false;
+    const char *env_enabled = getenv("CRACKER_UAE_DEBUG_SERVER");
+    const char *env_port = getenv("CRACKER_UAE_DEBUG_SERVER_PORT");
+    if (env_port && env_port[0]) {
+        port = atoi(env_port);
+        enabled = true;
+    } else if (env_enabled && env_enabled[0] && strcmp(env_enabled, "0") != 0) {
+        enabled = true;
+    }
     if (!enabled) {
-        const char *env_enabled = getenv("CRACKER_UAE_DEBUG_SERVER");
-        const char *env_port = getenv("CRACKER_UAE_DEBUG_SERVER_PORT");
-        if (env_enabled && env_enabled[0] && strcmp(env_enabled, "0") != 0) {
-            enabled = 1;
-        }
-        if (env_port && env_port[0]) {
-            port = atoi(env_port);
-            enabled = 1;
-        }
+        port = fsemu_option_int_default(FSEMU_OPTION_DEBUG_SERVER_PORT, -1);
+        enabled = fsemu_option_enabled(FSEMU_OPTION_DEBUG_SERVER) || port >= 0;
     }
     if (!enabled) {
         return;
     }
-    if (port <= 0) {
+    if (port < 0) {
         port = 23456;
     }
     started = true;
@@ -674,6 +677,11 @@ static void fsemu_debug_server_init(void)
         fsemu_screenshot_log("Debug server: bind 127.0.0.1:%d failed: %s\n", port, strerror(errno));
         close(lfd);
         return;
+    }
+    socklen_t addr_length = sizeof(addr);
+    if (getsockname(lfd, (struct sockaddr *)&addr, &addr_length) == 0) {
+        // With port 0, the kernel chose one; log it for the caller.
+        port = ntohs(addr.sin_port);
     }
     listen(lfd, 4);
     debug_frame_cache_enabled = true;

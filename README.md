@@ -7,7 +7,18 @@ Hi Guys, welcome to this fork of FS-UAE, with some addictions for the **modern &
 ### Local TCP command interface ###
 - Opt-in server bound to 127.0.0.1, with a configurable port.
 - Enabled through --debug_server=1 --debug_server_port=23456, or equivalent environment variables.
+- `--debug_server_port=0` takes an ephemeral port, logged in the "Debug server listening" line.
 - Line-based protocol with OK/ERR replies and a . response terminator.
+
+### Instance lock ###
+Normal runs keep the single-instance lock. Debug runs lock by port instead, so sessions on different ports (and sessions with `--debug_server_port=0`) can run together, and no message box is shown:
+- `--instance-lock=app|port|none|name` (default: `app`, or `port`/`none` with the debug server).
+- `--instance-name=NAME` for `--instance-lock=name`.
+- `--instance-wait=SECONDS` polls instead of failing at once.
+- `--replace-existing` SIGTERMs the holder (SIGKILL after 5 s), for an orphaned AI session.
+- `--no-message-box` never shows the lock/error message boxes.
+Lock failures return 2 (in use) or 3 (wait timeout) and are also logged.
+
 - Python client: tools/cracker-uae-debug.py.
 ### Remote commands ###
 - ping, help, frames
