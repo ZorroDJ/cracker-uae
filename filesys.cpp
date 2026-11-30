@@ -63,15 +63,14 @@
 #include "rommgr.h"
 #include "debug.h"
 #include "debugmem.h"
+#include "uae/debuginfo.h"
+#include "uae/segtracker.h"
+#include "uae/libtrace.h"
 #ifdef RETROPLATFORM
 #include "rp.h"
 #endif
 
 #ifdef FSUAE
-
-#include "uae/debuginfo.h"
-#include "uae/segtracker.h"
-#include "uae/libtrace.h"
 
 #undef _WIN32
 

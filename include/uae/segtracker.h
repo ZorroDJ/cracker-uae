@@ -1,3 +1,5 @@
+#ifndef UAE_SEGTRACKER_H
+#define UAE_SEGTRACKER_H
 
 typedef struct {
     uae_u32   addr;
@@ -46,3 +48,4 @@ extern void segtracker_dump_symbols(const char *name);
 extern void segtracker_dump_src_lines(const char *name, int line);
 
 extern int segtracker_enabled;
+#endif

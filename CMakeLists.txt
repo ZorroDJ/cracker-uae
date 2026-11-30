@@ -493,6 +493,7 @@ target_compile_definitions(winuae_unix_core_defs INTERFACE
     WINUAE_UNIX_INSTALL_DATA_DIR="${CMAKE_INSTALL_FULL_DATADIR}/winuae"
     WINUAE_UNIX_INSTALL_DATADIR_RELATIVE="${CMAKE_INSTALL_DATADIR}/winuae"
     WINUAE_UNIX_INSTALL_PLUGINDIR_RELATIVE="${WINUAE_UNIX_INSTALL_PLUGINDIR_RELATIVE}"
+    WITH_SEGTRACKER=1
 )
 
 target_include_directories(winuae_core PRIVATE
@@ -2084,6 +2085,11 @@ if(WINUAE_UNIX_WITH_SAMPLER AND (WINUAE_UNIX_SDL3_TARGET OR SDL3_FOUND))
 endif()
 
 set(WINUAE_CORE_SOURCES
+    debuginfo.cpp
+    segtracker.cpp
+    libtrace.cpp
+    libinfo.cpp
+    patch.cpp
     a2091.cpp
     akiko.cpp
     amax.cpp
