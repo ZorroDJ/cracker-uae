@@ -398,6 +398,7 @@ extern "C" void cracker_uae_debug_regs(char *out, int size);
 extern "C" int cracker_uae_debug_readmem(unsigned int addr, unsigned char *out,
                                           int len);
 extern "C" void fsuae_messages_post_insert_floppy(const char *path);
+void disk_eject(int num);
 extern "C" void fsuae_messages_post_reset(void);
 extern "C" bool fsuae_messages_post_libtrace(const char *command);
 extern "C" int cracker_uae_debug_command(const char *command, char *out, int size);
@@ -547,6 +548,18 @@ static void *dbg_client_thread(void *arg)
                 dbg_reply(fd, "OK floppy %s", p);
             } else {
                 dbg_reply(fd, "ERR usage: floppy <path>");
+            }
+        } else if (!strncasecmp(line, "eject", 5)) {
+            const char *p = line + 5;
+            while (*p == ' ') {
+                p++;
+            }
+            int num = atoi(p);
+            if (num >= 0 && num < 4) {
+                disk_eject(num);
+                dbg_reply(fd, "OK eject %d", num);
+            } else {
+                dbg_reply(fd, "ERR usage: eject <drive 0-3>");
             }
         } else if (!strncasecmp(line, "reset", 5)) {
             cracker_uae_debug_release();
