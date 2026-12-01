@@ -47,6 +47,7 @@ from fsuae.configrows import (
     ChipsetCompatibilityRow,
     CPUModelRow,
     FloppyDriveRow,
+    FloppySoundRow,
     FloppySpeedRow,
     HardDriveRow,
     MidiDevices,
