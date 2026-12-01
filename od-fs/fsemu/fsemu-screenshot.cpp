@@ -402,6 +402,7 @@ void disk_eject(int num);
 extern "C" void fsuae_messages_post_reset(void);
 extern "C" bool fsuae_messages_post_libtrace(const char *command);
 extern "C" void fsuae_messages_post_option(const char *key, const char *value);
+extern int cracker_uae_disk_logtrack;
 extern "C" int cracker_uae_debug_command(const char *command, char *out, int size);
 extern "C" void cracker_uae_debug_release(void);
 
@@ -498,7 +499,7 @@ static void *dbg_client_thread(void *arg)
         } else if (!strncasecmp(line, "help", 4)) {
             dbg_reply(fd,
                       "OK commands: ping, help, frames, regs, mem <hexaddr> <len>, "
-                      "floppy <path>, floppysound on|off [set], reset, libtrace config|output|task|enable <value>, "
+                      "floppy <path>, floppy logtrack on|off, floppysound on|off [set], reset, libtrace config|output|task|enable <value>, "
                       "debug [UAE command|status|detach], screenshot [path], quit");
         } else if (!strncmp(line, "debug", 5) && (!line[5] || line[5] == ' ')) {
             const char *command = line + 5;
@@ -538,6 +539,19 @@ static void *dbg_client_thread(void *arg)
                 dbg_reply(fd, "OK mem %08X %d\n%s", addr, len, out);
             } else {
                 dbg_reply(fd, "ERR usage: mem <hexaddr> <len>");
+            }
+        } else if (!strncmp(line, "floppy logtrack", 15) &&
+                   (!line[15] || line[15] == ' ')) {
+            const char *p = line + 15;
+            while (*p == ' ') p++;
+            if (!strcasecmp(p, "on")) {
+                cracker_uae_disk_logtrack = 1;
+                dbg_reply(fd, "OK floppy logtrack on");
+            } else if (!strcasecmp(p, "off")) {
+                cracker_uae_disk_logtrack = 0;
+                dbg_reply(fd, "OK floppy logtrack off");
+            } else {
+                dbg_reply(fd, "ERR usage: floppy logtrack on|off");
             }
         } else if (!strncmp(line, "floppy", 6) && (!line[6] || line[6] == ' ')) {
             char *p = line + 6;

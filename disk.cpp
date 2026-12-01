@@ -159,7 +159,7 @@ typedef struct {
 	int revolutions;
 } trackid;
 
-#define MAX_TRACKS (2 * 83)
+#define MAX_TRACKS (2 * 84)
 
 /* We have three kinds of Amiga floppy drives
 * - internal A500/A2000 drive:
@@ -179,6 +179,10 @@ typedef struct {
 #define MAXMFMBUF (0x4000 * DDHDMULT)
 
 typedef enum { ADF_NONE = -1, ADF_NORMAL, ADF_EXT1, ADF_EXT2, ADF_FDI, ADF_IPF, ADF_SCP, ADF_CATWEASEL, ADF_PCDOS, ADF_KICK, ADF_SKICK, ADF_NORMAL_HEADER, ADF_FLOPPYBRIDGE } drive_filetype;
+
+/* cracker-uae: set by the debug server "floppy logtrack on|off". */
+int cracker_uae_disk_logtrack;
+
 typedef struct {
 	int drvnum;
 	struct zfile *diskfile;
@@ -1756,7 +1760,7 @@ static int drive_insert (drive *drv, struct uae_prefs *p, int dnum, const TCHAR 
 		/* High-density, diskspare disk or sector headers included? */
 		drv->num_tracks = 0;
 		if (size > 160 * 11 * 512 + 511) { // larger than standard adf?
-			for (int i = 80; i <= 83; i++) {
+			for (int i = 80; i <= 84; i++) {
 				if (size == i * 22 * 512 * 2) { // HD
 					drv->ddhd = 2;
 					drv->num_tracks = size / (512 * (drv->num_secs = 22));
@@ -1796,6 +1800,9 @@ static int drive_insert (drive *drv, struct uae_prefs *p, int dnum, const TCHAR 
 			drv->num_tracks = size / (512 * (drv->num_secs = 11));
 		}
 
+		if (cracker_uae_disk_logtrack)
+			write_log(_T("disk image: size=%d tracks=%d secs=%d ddhd=%d\n"),
+				(int)size, drv->num_tracks, drv->num_secs, drv->ddhd);
 		if (!ds && drv->num_tracks > MAX_TRACKS)
 			write_log (_T("Your diskfile is too big, %d bytes!\n"), size);
 		for (int i = 0; i < drv->num_tracks; i++) {

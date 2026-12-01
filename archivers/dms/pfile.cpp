@@ -362,14 +362,15 @@ static USHORT Process_Track(struct zfile *fi, struct zfile *fo, UCHAR *b1, UCHAR
 		log_error (number);
 		crcerr = 1;
 	}
-	/*  track 80 is FILEID.DIZ, track 0xffff (-1) is Banner  */
-	/*  and track 0 with 1024 bytes only is a fake boot block with more advertising */
+	/*  tracks 0..83 are data; track 80 with <= 2048 bytes is FILEID.DIZ,
+	    track 0xffff (-1) is Banner, and track 0 with 1024 bytes only is a
+	    fake boot block with more advertising */
 	/*  FILE_ID.DIZ is never encrypted  */
 
 	//if (pwd && (number!=80)) dms_decrypt(b1,pklen1);
 
 	normaltrack = false;
-	if ((cmd == CMD_UNPACK) && (number<80) && (unpklen>2048)) {
+	if ((cmd == CMD_UNPACK) && (number<84) && (unpklen>2048)) {
 		memset(b2, 0, unpklen);
 		if (!crcerr) {
 			Unpack_Track(b1, b2, pklen2, unpklen, cmode, flags, number, pklen1, usum, dmsflags & DMSFLAG_ENCRYPTED);
@@ -405,7 +406,7 @@ static USHORT Process_Track(struct zfile *fi, struct zfile *fo, UCHAR *b1, UCHAR
 		//printbandiz(b2,unpklen);
 	}
 
-	if (number == 80) {
+	if (number == 80 && unpklen <= 2048) {
 		if (extra) {
 			Unpack_Track(b1, b2, pklen2, unpklen, cmode, flags, number, pklen1, usum, dmsflags & DMSFLAG_ENCRYPTED);
 			addextra(_T("FILEID.DIZ"), extra, b2, unpklen);
@@ -537,7 +538,7 @@ static USHORT Unpack_Track(UCHAR *b1, UCHAR *b2, USHORT pklen2, USHORT unpklen, 
 				}
 			}
 		}
-		if (number == 80 || !enc) {
+		if ((number == 80 && unpklen <= 2048) || !enc) {
 			err = ERR_CSUM;
 			break;
 		}
