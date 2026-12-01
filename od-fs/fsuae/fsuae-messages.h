@@ -25,6 +25,7 @@ void fsuae_messages_process(void);
 void fsuae_messages_post_insert_floppy(const char *path);
 void fsuae_messages_post_reset(void);
 bool fsuae_messages_post_libtrace(const char *command);
+void fsuae_messages_post_option(const char *key, const char *value);
 
 #define FSUAE_MESSAGES_MAX_PER_FRAME 16
 

@@ -13,11 +13,34 @@ from uae.config.roms import MODEL_ROMS
 class Variant:
     model_id: str
     description: str
+    # WinUAE ROM IDs to resolve to a kickstart_rom_file, when the variant uses another Kickstart.
+    kickstart_ids: tuple[int, ...] = ()
+    # UAE options (key, value) the variant sets, in addition to the Kickstart.
+    values: tuple[tuple[str, str], ...] = ()
 
 
 def model_variants(model: BaseModel) -> list[Variant]:
     """The model's variants, its default first."""
-    return [Variant(model.id, describe(model))]
+    variants = [Variant(model.id, describe(model))]
+    if model.id == "A500":
+        # Kickstart 1.2 variants: plain 512 KB, and with the 512 KB of slow memory.
+        variants.append(
+            Variant(
+                model.id,
+                "Kickstart 1.2 · 512 KB",
+                (5,),
+                (("chipmem_size", "1"), ("bogomem_size", "0")),
+            )
+        )
+        variants.append(
+            Variant(
+                model.id,
+                "Kickstart 1.2 · 512 KB + 512 KB slow",
+                (5,),
+                (("chipmem_size", "1"), ("bogomem_size", "2")),
+            )
+        )
+    return variants
 
 
 def describe(model: BaseModel) -> str:

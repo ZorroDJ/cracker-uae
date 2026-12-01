@@ -345,3 +345,11 @@ bool fsuae_messages_post_libtrace(const char *command)
     fsapp_channel_post_message(g_channel, FSUAE_MESSAGES_LIBTRACE_CONTROL, command);
     return true;
 }
+
+void fsuae_messages_post_option(const char *key, const char *value)
+{
+    if (!g_channel || !key) return;
+    // <launch>\n<request>\n<name>=<value>; request 0 means not a request.
+    std::string command = std::string("0\n0\n") + key + "=" + (value ? value : "");
+    fsapp_channel_post_message(g_channel, FSUAE_MESSAGES_SET_OPTION, command.c_str());
+}

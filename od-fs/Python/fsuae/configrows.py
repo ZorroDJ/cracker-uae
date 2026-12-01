@@ -504,6 +504,50 @@ class DriveSoundRow(OptionChoiceRow):
         super().__init__(config, window, f"floppy{drive}sound", f"DF{drive} sound:", self.SOUNDS)
 
 
+class FloppySoundSetting:
+    """A floppy drive's sound switch: on uses the external A500 sample set."""
+
+    def __init__(self, drive: int) -> None:
+        self.sound = UAEOption(f"floppy{drive}sound")
+        self.ext = UAEOption(f"floppy{drive}soundext")
+        self.keys = self.sound.keys.union(self.ext.keys)
+
+    def is_on(self, config: Configuration) -> bool:
+        return self.sound.get(config) not in ("", "0")
+
+    def edit(self, config: Configuration, on: bool) -> Edit:
+        if on:
+            return Edit.combine(self.ext.edit(config, "A500"), self.sound.edit(config, "-1"))
+        return self.sound.edit(config, "0")
+
+    def is_explicit(self, config: Configuration) -> bool:
+        return self.sound.is_explicit(config) or self.ext.is_explicit(config)
+
+    def revert_edit(self, config: Configuration) -> Edit:
+        return Edit.combine(self.sound.revert_edit(config), self.ext.revert_edit(config))
+
+
+class FloppySoundRow(SettingRow):
+    """A checkbox for the floppy drive sound (external A500 sample set)."""
+
+    def __init__(self, config: Configuration, window: RowWindow, drive: int) -> None:
+        self.sound = FloppySoundSetting(drive)
+        super().__init__(config, self.sound, window, "Floppy sound:")
+
+    def create_controls(self) -> None:
+        self.check_box = CheckBox("Floppy sound", controlled=True)
+        self.on(self.check_box.toggled, self._toggled)
+
+    def row_controls(self) -> list[Widget]:
+        return [self.check_box]
+
+    def _toggled(self) -> None:
+        self.apply_edit(self.sound.edit(self.config, not self.sound.is_on(self.config)))
+
+    def refresh_controls(self) -> None:
+        self.check_box.set_checked(self.sound.is_on(self.config))
+
+
 class CPUModelRow(OptionChoiceRow):
     """The CPU (no live operation: greyed out while running)."""
 

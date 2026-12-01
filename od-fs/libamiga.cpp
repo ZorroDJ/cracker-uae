@@ -863,13 +863,25 @@ bool get_plugin_path(TCHAR *out, int size, const TCHAR *path)
     // static char* plugin_path_none = NULL;
 
     if (strcmp(path, "floppysounds") == 0) {
-        if (g_floppy_sounds_dir) {
-            strncpy(out, g_floppy_sounds_dir, size);
-        } else {
-            strncpy(out, "floppy_sounds", size);
+        const char *dir = g_floppy_sounds_dir;
+        if (!dir) {
+            dir = getenv("CRACKER_UAE_FLOPPY_SOUNDS");
         }
-        // make sure out is null-terminated in any case
+        static char fallback[MAX_DPATH];
+        if (!dir) {
+            const char *home = getenv("HOME");
+            snprintf(fallback, sizeof fallback, "%s/FS-UAE/Floppy sounds",
+                     home ? home : ".");
+            dir = fallback;
+        }
+        strncpy(out, dir, size - 1);
         out[size - 1] = '\0';
+        // Ensure a trailing slash: callers append the file name directly.
+        size_t l = strlen(out);
+        if (l > 0 && out[l - 1] != '/' && l < (size_t) size - 1) {
+            out[l] = '/';
+            out[l + 1] = '\0';
+        }
     } else {
         write_log(
             "\n-----------------> STUB: get_plugin_path, "

@@ -16,8 +16,10 @@ from fsgui.widget import Widget
 from uae.config.basemodels import base_models
 from uae.config.configuration import Configuration, Edit, EditUnavailable
 from uae.config.configurationview import ConfigurationView
-from uae.config.settings import VIDEO_STANDARDS, VideoStandard, model_edit
+from uae.config.settings import VIDEO_STANDARDS, VideoStandard, model_edit, option_edit
 from uae.config.variants import model_variants
+
+from fsuae.hardware import find_rom
 
 from fsuae.configrows import RowWindow
 from fsuae.gui.theme import card_background, fsuae_theme, secondary_text
@@ -128,9 +130,44 @@ class MachineBar(Widget):
         if model_id != self.config.base_model.id:
             self._apply(model_edit(self.config, model_id))
 
+    def _variant_is_current(self, variant) -> bool:
+        current = self.config.get("kickstart_rom_file") or ""
+        if variant.kickstart_ids:
+            path = find_rom(variant.kickstart_ids)
+            return bool(path) and path == current and all(
+                (self.config.get(k) or "") == val for k, val in variant.values
+            )
+        # The base variant is current unless a Kickstart-specific variant matches.
+        for other in model_variants(self.config.base_model):
+            if not other.kickstart_ids:
+                continue
+            path = find_rom(other.kickstart_ids)
+            if path and path == current:
+                return False
+        return True
+
     def _variant_selected(self, index: int) -> None:
-        # Each model has one variant so far, the base model, which is chosen already.
-        pass
+        model = self.config.base_model
+        variants = model_variants(model)
+        if index < 0 or index >= len(variants):
+            return
+        variant = variants[index]
+        if self._variant_is_current(variant):
+            return
+        if not variant.kickstart_ids and not variant.values:
+            # The base variant: the model's own defaults.
+            self._apply(model_edit(self.config, model.id))
+            return
+        edits: list[Edit] = []
+        if variant.kickstart_ids:
+            path = find_rom(variant.kickstart_ids)
+            if not path:
+                self.window.show_message("The variant's Kickstart ROM was not found.")
+                return
+            edits.append(option_edit(self.config, "kickstart_rom_file", path))
+        for key, value in variant.values:
+            edits.append(option_edit(self.config, key, value))
+        self._apply(Edit.combine(*edits))
 
     def _standard_selected(self, index: int) -> None:
         self._apply(self.standard.edit(self.config, VIDEO_STANDARDS[index]))
@@ -148,10 +185,22 @@ class MachineBar(Widget):
         index = self.model_choice.find_index_by_data(model.id)
         if index is not None:
             self.model_choice.set_index(index)
-        variants = [Item(v.description, data=v.description) for v in model_variants(model)]
+        variant_list = model_variants(model)
+        variants = [Item(v.description, data=v.description) for v in variant_list]
         if not same_items(variants, self.variant_choice.items):
             self.variant_choice.set_items(variants)
-        self.variant_choice.set_index(0)
+        current_kickstart = self.config.get("kickstart_rom_file") or ""
+        chosen = 0
+        for i, v in enumerate(variant_list):
+            if not v.kickstart_ids:
+                continue
+            path = find_rom(v.kickstart_ids)
+            if path and path == current_kickstart and all(
+                (self.config.get(k) or "") == val for k, val in v.values
+            ):
+                chosen = i
+                break
+        self.variant_choice.set_index(chosen)
         self.standard_choice.set_index(VIDEO_STANDARDS.index(self.standard.get(self.config)))
         # The model and its variant change everything; the video standard is an option.
         model_edit = Edit(base_model=model.id)

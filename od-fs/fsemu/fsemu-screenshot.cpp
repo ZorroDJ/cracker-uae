@@ -401,6 +401,7 @@ extern "C" void fsuae_messages_post_insert_floppy(const char *path);
 void disk_eject(int num);
 extern "C" void fsuae_messages_post_reset(void);
 extern "C" bool fsuae_messages_post_libtrace(const char *command);
+extern "C" void fsuae_messages_post_option(const char *key, const char *value);
 extern "C" int cracker_uae_debug_command(const char *command, char *out, int size);
 extern "C" void cracker_uae_debug_release(void);
 
@@ -497,7 +498,7 @@ static void *dbg_client_thread(void *arg)
         } else if (!strncasecmp(line, "help", 4)) {
             dbg_reply(fd,
                       "OK commands: ping, help, frames, regs, mem <hexaddr> <len>, "
-                      "floppy <path>, reset, libtrace config|output|task|enable <value>, "
+                      "floppy <path>, floppysound on|off [set], reset, libtrace config|output|task|enable <value>, "
                       "debug [UAE command|status|detach], screenshot [path], quit");
         } else if (!strncmp(line, "debug", 5) && (!line[5] || line[5] == ' ')) {
             const char *command = line + 5;
@@ -538,7 +539,7 @@ static void *dbg_client_thread(void *arg)
             } else {
                 dbg_reply(fd, "ERR usage: mem <hexaddr> <len>");
             }
-        } else if (!strncasecmp(line, "floppy", 6)) {
+        } else if (!strncmp(line, "floppy", 6) && (!line[6] || line[6] == ' ')) {
             char *p = line + 6;
             while (*p == ' ') {
                 p++;
@@ -548,6 +549,37 @@ static void *dbg_client_thread(void *arg)
                 dbg_reply(fd, "OK floppy %s", p);
             } else {
                 dbg_reply(fd, "ERR usage: floppy <path>");
+            }
+        } else if (!strncasecmp(line, "floppysound", 11)) {
+            // floppysound on|off [set]   (drive 0, external sample set)
+            char arg[128] = "";
+            char setname[64] = "A500";
+            int drive = 0;
+            if (sscanf(line + 11, "%d", &drive) == 1 && drive >= 0 && drive < 4) {
+                const char *p = line + 11;
+                while (*p == ' ') p++;
+                while (*p && *p != ' ') p++;
+                sscanf(p, "%127s %63s", arg, setname);
+            } else {
+                sscanf(line + 11, "%127s %63s", arg, setname);
+            }
+            if (drive < 0 || drive > 3 || (!strcasecmp(arg, "") )) {
+                dbg_reply(fd, "ERR usage: floppysound on|off [set]");
+            } else {
+                char soundkey[32];
+                char extkey[32];
+                snprintf(soundkey, sizeof soundkey, "floppy%dsound", drive);
+                snprintf(extkey, sizeof extkey, "floppy%dsoundext", drive);
+                if (!strcasecmp(arg, "on")) {
+                    fsuae_messages_post_option(extkey, setname);
+                    fsuae_messages_post_option(soundkey, "-1");
+                    dbg_reply(fd, "OK floppysound %d on (%s)", drive, setname);
+                } else if (!strcasecmp(arg, "off")) {
+                    fsuae_messages_post_option(soundkey, "0");
+                    dbg_reply(fd, "OK floppysound %d off", drive);
+                } else {
+                    dbg_reply(fd, "ERR usage: floppysound on|off [set]");
+                }
             }
         } else if (!strncasecmp(line, "eject", 5)) {
             const char *p = line + 5;

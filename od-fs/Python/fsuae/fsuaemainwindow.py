@@ -59,7 +59,7 @@ class FSUAEMainWindow(MainWindow):
 
         # Before MainWindow, which can enter fullscreen.
         self.__ui: "UIWindows | None" = None
-        super().__init__("FS-UAE", (width, height), fullscreen=fullscreen, version=version)
+        super().__init__("CRACKER-UAE", (width, height), fullscreen=fullscreen, version=version)
         # self.set_background_colour(Colour.GREY_11)
         # self.set_background_colour(Colour.RED)
 

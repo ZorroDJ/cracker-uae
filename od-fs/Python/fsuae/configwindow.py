@@ -179,8 +179,8 @@ class FloppiesPage(Page):
     def create_rows(self) -> None:
         for drive in FLOPPY_DRIVES:
             self.add_row(FloppyDriveRow(self.config, self.window, drive))
-        # The drives' sounds (DriveSoundRow) are left out for now.
         self.add_row(FloppySpeedRow(self.config, self.window))
+        self.add_row(FloppySoundRow(self.config, self.window, 0))
 
 
 class CPUPage(Page):
