@@ -16,7 +16,13 @@ from fsgui.widget import Widget
 from uae.config.basemodels import base_models
 from uae.config.configuration import Configuration, Edit, EditUnavailable
 from uae.config.configurationview import ConfigurationView
-from uae.config.settings import VIDEO_STANDARDS, VideoStandard, model_edit, option_edit
+from uae.config.settings import (
+    VIDEO_STANDARDS,
+    UAEOption,
+    VideoStandard,
+    model_edit,
+    option_edit,
+)
 from uae.config.variants import model_variants
 
 from fsuae.hardware import find_rom
@@ -155,8 +161,13 @@ class MachineBar(Widget):
         if self._variant_is_current(variant):
             return
         if not variant.kickstart_ids and not variant.values:
-            # The base variant: the model's own defaults.
-            self._apply(model_edit(self.config, model.id))
+            # The base variant: the model's own defaults (Kickstart and memory reverted).
+            base = [
+                UAEOption("kickstart_rom_file").revert_edit(self.config),
+                UAEOption("chipmem_size").revert_edit(self.config),
+                UAEOption("bogomem_size").revert_edit(self.config),
+            ]
+            self._apply(Edit.combine(model_edit(self.config, model.id), *base))
             return
         edits: list[Edit] = []
         if variant.kickstart_ids:
