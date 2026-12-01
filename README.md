@@ -25,6 +25,11 @@ Lock failures return 2 (in use) or 3 (wait timeout) and are also logged.
 - regs — CPU register dump
 - mem <hex-address> <length> — guest memory hex dump
 - floppy <path> - insert an image into DF0
+- floppy logtrack on|off - log the loaded image geometry (size, tracks, sectors, ddhd)
+- floppysound on|off [set] - enable/disable DF0 floppy sound with an external
+  sample set (A500, A500Real, LOUD, ST); samples go in ~/FS-UAE/Floppy sounds/
+- eject <drive 0-3> - eject the media from a drive
+- libtrace config|output|task|enable <value> - libtrace control
 - reset, quit
 - screenshot [path] - capture the emulator’s post-planar-conversion RGB framebuffer, directly to PNG.
 We also fixed screenshot handling to respect the framebuffer’s actual row stride, eliminating distorted captures.
@@ -40,6 +45,12 @@ debug x          → esce dal debugger e riprende
 debug status     → stato running/halted, senza interrompere
 debug detach     → rilascia il controllo remoto
 ```
+
+### Extended floppy tracks ###
+ADF and DMS images with up to 84 cylinders (tracks 0-83, 924 KiB DD)
+are supported. The DMS decoder unpacks data tracks 0..83; track 80 is
+still FILEID.DIZ only when small. `floppy logtrack on` shows the geometry
+(84 cylinders load as tracks=168, 11 sectors).
 
 ## Libtrace++ (Libtrace port to FS-UAE 5) ##
 [libtrace](https://lallafa.de/blog/2016/09/libtrace-a-library-function-tracer-for-fs-uae/) by lallafa with fixes & extensions. Now you can easily trace also BCPL system calls from Kickstart 1.x (backend LVO non-JMP and BCPL calls profiles)! **Please don't enable JIT for best results!**, es: set CRACKER_UAE_LIBTRACE=1 on shell, like:
