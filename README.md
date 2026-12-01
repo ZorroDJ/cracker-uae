@@ -24,7 +24,11 @@ Lock failures return 2 (in use) or 3 (wait timeout) and are also logged.
 - ping, help, frames
 - regs — CPU register dump
 - mem <hex-address> <length> — guest memory hex dump
-- floppy <path> - insert an image into DF0
+- floppy [<drive 0-3>] <path|name> - insert an image; a readable path is
+  used directly, a bare name is resolved in ~/FS-UAE/Floppies/ (or
+  $CRACKER_UAE_FLOPPY_DIR) trying .adf/.adz/.dms/.ipf
+- floppy status - show the image in each drive
+- floppies - list the image library
 - floppy logtrack on|off - log the loaded image geometry (size, tracks, sectors, ddhd)
 - floppysound on|off [set] - enable/disable DF0 floppy sound with an external
   sample set (A500, A500Real, LOUD, ST); samples go in ~/FS-UAE/Floppy sounds/

@@ -15,8 +15,11 @@
 #include <vector>
 #include <mutex>
 #include <atomic>
+#include <algorithm>
 #ifndef _WIN32
 #include <unistd.h>
+#include <dirent.h>
+#include <sys/stat.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
@@ -398,6 +401,8 @@ extern "C" void cracker_uae_debug_regs(char *out, int size);
 extern "C" int cracker_uae_debug_readmem(unsigned int addr, unsigned char *out,
                                           int len);
 extern "C" void fsuae_messages_post_insert_floppy(const char *path);
+extern "C" void fsuae_messages_post_insert_floppy_drive(int drive, const char *path);
+const char *amiga_get_floppy_path(int drive);
 void disk_eject(int num);
 extern "C" void fsuae_messages_post_reset(void);
 extern "C" bool fsuae_messages_post_libtrace(const char *command);
@@ -406,6 +411,75 @@ extern int cracker_uae_disk_logtrack;
 extern "C" int cracker_uae_debug_command(const char *command, char *out, int size);
 extern "C" void cracker_uae_debug_release(void);
 
+#ifndef _WIN32
+static bool cu_file_readable(const char *path)
+{
+    return path && path[0] && access(path, R_OK) == 0;
+}
+
+static std::string cu_floppy_dir(void)
+{
+    const char *dir = getenv("CRACKER_UAE_FLOPPY_DIR");
+    if (dir && dir[0]) {
+        return dir;
+    }
+    const char *home = getenv("HOME");
+    return std::string(home ? home : ".") + "/FS-UAE/Floppies";
+}
+
+static bool cu_resolve_floppy(const char *token, std::string &out)
+{
+    if (cu_file_readable(token)) {
+        out = token;
+        return true;
+    }
+    std::string dir = cu_floppy_dir();
+    DIR *dp = opendir(dir.c_str());
+    if (dp) {
+        struct dirent *de;
+        while ((de = readdir(dp)) != NULL) {
+            if (strcasecmp(de->d_name, token) == 0) {
+                out = dir + "/" + de->d_name;
+                closedir(dp);
+                return true;
+            }
+        }
+        closedir(dp);
+    }
+    static const char *exts[] = {"", ".adf", ".adz", ".dms", ".ipf"};
+    for (const char *ext : exts) {
+        std::string candidate = dir + "/" + token + ext;
+        if (cu_file_readable(candidate.c_str())) {
+            out = candidate;
+            return true;
+        }
+    }
+    return false;
+}
+
+static std::string cu_list_floppies(void)
+{
+    std::vector<std::string> names;
+    std::string dir = cu_floppy_dir();
+    DIR *dp = opendir(dir.c_str());
+    if (dp) {
+        struct dirent *de;
+        while ((de = readdir(dp)) != NULL) {
+            if (de->d_name[0] == '.') continue;
+            const char *ext = strrchr(de->d_name, '.');
+            if (!ext) continue;
+            if (!strcasecmp(ext, ".adf") || !strcasecmp(ext, ".adz") ||
+                !strcasecmp(ext, ".dms") || !strcasecmp(ext, ".ipf"))
+                names.push_back(de->d_name);
+        }
+        closedir(dp);
+    }
+    std::sort(names.begin(), names.end());
+    std::string out;
+    for (auto &name : names) out += name + "\n";
+    return out;
+}
+#endif
 #ifndef MSG_NOSIGNAL
 #define MSG_NOSIGNAL 0
 #endif
@@ -499,7 +573,7 @@ static void *dbg_client_thread(void *arg)
         } else if (!strncasecmp(line, "help", 4)) {
             dbg_reply(fd,
                       "OK commands: ping, help, frames, regs, mem <hexaddr> <len>, "
-                      "floppy <path>, floppy logtrack on|off, floppysound on|off [set], reset, libtrace config|output|task|enable <value>, "
+                      "floppy [<drive>] <path|name>, floppy status, floppies, floppy logtrack on|off, floppysound on|off [set], reset, libtrace config|output|task|enable <value>, "
                       "debug [UAE command|status|detach], screenshot [path], quit");
         } else if (!strncmp(line, "debug", 5) && (!line[5] || line[5] == ' ')) {
             const char *command = line + 5;
@@ -553,16 +627,52 @@ static void *dbg_client_thread(void *arg)
             } else {
                 dbg_reply(fd, "ERR usage: floppy logtrack on|off");
             }
-        } else if (!strncmp(line, "floppy", 6) && (!line[6] || line[6] == ' ')) {
-            char *p = line + 6;
-            while (*p == ' ') {
-                p++;
+        } else if (!strncasecmp(line, "floppies", 8) &&
+                   (!line[8] || line[8] == ' ')) {
+#ifndef _WIN32
+            dbg_reply(fd, "OK floppies (%s)\n%s", cu_floppy_dir().c_str(),
+                      cu_list_floppies().c_str());
+#else
+            dbg_reply(fd, "ERR floppies listing not supported on this platform");
+#endif
+        } else if (!strcmp(line, "floppy status")) {
+            char out[8 * 1024];
+            int pos = 0;
+            for (int d = 0; d < 4; d++) {
+                const char *floppy = amiga_get_floppy_path(d);
+                pos += snprintf(out + pos, sizeof(out) - pos, "DF%d: %s\n", d,
+                                floppy && floppy[0] ? floppy : "(empty)");
+                if (pos >= (int) sizeof(out)) break;
             }
-            if (*p) {
-                fsuae_messages_post_insert_floppy(p);
-                dbg_reply(fd, "OK floppy %s", p);
+            dbg_reply(fd, "OK floppy status\n%s", out);
+        } else if (!strncmp(line, "floppy", 6) && (!line[6] || line[6] == ' ')) {
+            char argbuf[10000];
+            snprintf(argbuf, sizeof(argbuf), "%s", line + 6);
+            char *p = argbuf;
+            while (*p == ' ') p++;
+            int drive = 0;
+            const char *token = p;
+            if (p[0] >= '0' && p[0] <= '3' && (p[1] == ' ' || p[1] == '\0')) {
+                drive = p[0] - '0';
+                token = p + 1;
+                while (*token == ' ') token++;
+            }
+            if (!token[0]) {
+                dbg_reply(fd, "ERR usage: floppy [<drive 0-3>] <path|name> | "
+                              "floppy status | floppies");
             } else {
-                dbg_reply(fd, "ERR usage: floppy <path>");
+#ifndef _WIN32
+                std::string resolved;
+                if (!cu_resolve_floppy(token, resolved)) {
+                    dbg_reply(fd, "ERR floppy not found: %s", token);
+                } else {
+                    fsuae_messages_post_insert_floppy_drive(drive, resolved.c_str());
+                    dbg_reply(fd, "OK floppy %d %s", drive, resolved.c_str());
+                }
+#else
+                fsuae_messages_post_insert_floppy_drive(drive, token);
+                dbg_reply(fd, "OK floppy %d %s", drive, token);
+#endif
             }
         } else if (!strncasecmp(line, "floppysound", 11)) {
             // floppysound on|off [set]   (drive 0, external sample set)

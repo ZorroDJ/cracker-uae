@@ -23,6 +23,7 @@ void fsuae_messages_process(void);
 
 // cracker-uae debug server helpers: post commands from the TCP worker thread.
 void fsuae_messages_post_insert_floppy(const char *path);
+void fsuae_messages_post_insert_floppy_drive(int drive, const char *path);
 void fsuae_messages_post_reset(void);
 bool fsuae_messages_post_libtrace(const char *command);
 void fsuae_messages_post_option(const char *key, const char *value);

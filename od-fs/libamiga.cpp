@@ -858,6 +858,14 @@ void gui_disk_image_change(int unitnum, const TCHAR *name, bool writeprotected)
     }
 }
 
+const char *amiga_get_floppy_path(int drive)
+{
+    if (drive < 0 || drive > 3) {
+        return "";
+    }
+    return currprefs.floppyslots[drive].df;
+}
+
 bool get_plugin_path(TCHAR *out, int size, const TCHAR *path)
 {
     // static char* plugin_path_none = NULL;
