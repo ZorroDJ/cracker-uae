@@ -82,10 +82,10 @@ def _table(text: str) -> tuple[Option, ...]:
         if key in ("floppy0", "floppy1", "floppy2", "floppy3"):
             value = ""
         options.append((key, value))
-    present = {key for key, _ in options}
-    for key, value in _MODEL_DEFAULTS:
-        if key not in present:
-            options.append((key, value))
+    # cracker-uae policy defaults override values coming from the model tables.
+    defaults = dict(_MODEL_DEFAULTS)
+    options = [(key, defaults.pop(key, value)) for key, value in options]
+    options.extend(defaults.items())
     return tuple(options)
 
 
