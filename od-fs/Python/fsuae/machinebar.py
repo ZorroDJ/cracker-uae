@@ -15,7 +15,7 @@ from fsgui.segmentedchoice import SegmentedChoice
 from fsgui.theme import FlatStyle
 from fsgui.widget import Widget
 from uae.config.basemodels import base_models
-from uae.config.configuration import Configuration, Edit, EditUnavailable
+from uae.config.configuration import Configuration, Edit, EditUnavailable, KeySet
 from uae.config.configurationview import ConfigurationView
 from uae.config.roms import MODEL_ROMS
 from uae.config.settings import (
@@ -94,8 +94,10 @@ class MachineBar(Widget):
         # A change of the base model is a change of everything, which every subscription hears.
         self._view = ConfigurationView()
         self._view.follow(config)
+        # Any edit can change what the bar shows (the model, the variant's Kickstart
+        # and memory, the video standard), so follow every change.
         self._subscription = self._view.subscribe(
-            self.standard.keys, lambda _change: self.mark_stale()
+            KeySet.ALL, lambda _change: self.mark_stale()
         )
         self.mark_stale()
 
