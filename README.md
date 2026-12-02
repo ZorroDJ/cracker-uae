@@ -10,6 +10,15 @@ Hi Guys, welcome to this fork of FS-UAE, with some addictions for the **modern &
 - `--debug_server_port=0` takes an ephemeral port, logged in the "Debug server listening" line.
 - Line-based protocol with OK/ERR replies and a . response terminator.
 
+### Defaults ###
+- Floppies are **write-protected by default** on all four drives. Make a drive
+  writable with the GUI checkbox, `floppyNwp=false`, or
+  `floppy protect <drive> off`.
+- DF0 **floppy sound is on by default** (external A500 set). The samples are in
+  the repository under `floppysounds/`; copy them to `~/FS-UAE/Floppy sounds/`.
+- The A500 starts with **Kickstart 1.2 · 512 KB**; variants add 1.2 with the
+  512 KB slow memory and the classic 1.3 with slow memory.
+
 ### Instance lock ###
 Normal runs keep the single-instance lock. Debug runs lock by port instead, so sessions on different ports (and sessions with `--debug_server_port=0`) can run together, and no message box is shown:
 - `--instance-lock=app|port|none|name` (default: `app`, or `port`/`none` with the debug server).
@@ -27,7 +36,8 @@ Lock failures return 2 (in use) or 3 (wait timeout) and are also logged.
 - floppy [<drive 0-3>] <path|name> - insert an image; a readable path is
   used directly, a bare name is resolved in ~/FS-UAE/Floppies/ (or
   $CRACKER_UAE_FLOPPY_DIR) trying .adf/.adz/.dms/.ipf
-- floppy status - show the image in each drive
+- floppy status - show the image in each drive, with [ro] or [rw]
+- floppy protect <drive 0-3> on|off - write-protect or make writable a drive
 - floppies - list the image library
 - floppy logtrack on|off - log the loaded image geometry (size, tracks, sectors, ddhd)
 - floppysound on|off [set] - enable/disable DF0 floppy sound with an external

@@ -8938,6 +8938,14 @@ void default_prefs (struct uae_prefs *p, bool reset, int type)
 	p->floppyslots[1].dfxtype = DRV_35_DD;
 	p->floppyslots[2].dfxtype = DRV_NONE;
 	p->floppyslots[3].dfxtype = DRV_NONE;
+	// cracker-uae: floppies are write-protected by default; make a drive writable
+	// explicitly (GUI checkbox, floppyNwp=false, or "floppy protect <drive> off").
+	for (int i = 0; i < 4; i++) {
+		p->floppyslots[i].forcedwriteprotect = true;
+	}
+	// cracker-uae: floppy drive sound on by default for DF0 (external A500 set).
+	p->floppyslots[0].dfxclick = -1;
+	_tcscpy(p->floppyslots[0].dfxclickexternal, _T("A500"));
 	p->floppy_speed = 100;
 	p->floppy_write_length = 0;
 	p->floppy_random_bits_min = 1;

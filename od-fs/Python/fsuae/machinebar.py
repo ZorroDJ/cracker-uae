@@ -4,6 +4,7 @@ the rows (configrows.py), the bar is refreshed after a change of what it shows, 
 are disabled while the store refuses their edits. Only fsgui and uae are used here."""
 
 import logging
+import os
 
 from fsgui.choice import Choice
 from fsgui.font import Font
@@ -16,6 +17,7 @@ from fsgui.widget import Widget
 from uae.config.basemodels import base_models
 from uae.config.configuration import Configuration, Edit, EditUnavailable
 from uae.config.configurationview import ConfigurationView
+from uae.config.roms import MODEL_ROMS
 from uae.config.settings import (
     VIDEO_STANDARDS,
     UAEOption,
@@ -136,21 +138,29 @@ class MachineBar(Widget):
         if model_id != self.config.base_model.id:
             self._apply(model_edit(self.config, model_id))
 
+    @staticmethod
+    def _normalized_path(path: str) -> str:
+        return os.path.realpath(path) if path else ""
+
     def _variant_is_current(self, variant) -> bool:
-        current = self.config.get("kickstart_rom_file") or ""
+        model = self.config.base_model
+        current = self._normalized_path(self.config.get("kickstart_rom_file") or "")
         if variant.kickstart_ids:
             path = find_rom(variant.kickstart_ids)
-            return bool(path) and path == current and all(
-                (self.config.get(k) or "") == val for k, val in variant.values
-            )
-        # The base variant is current unless a Kickstart-specific variant matches.
-        for other in model_variants(self.config.base_model):
-            if not other.kickstart_ids:
-                continue
-            path = find_rom(other.kickstart_ids)
-            if path and path == current:
+            if not path or self._normalized_path(path) != current:
                 return False
-        return True
+            expected = dict(variant.values)
+        else:
+            base_path = find_rom(MODEL_ROMS[model.id].kickstart)
+            if current and (not base_path or
+                            self._normalized_path(base_path) != current):
+                return False
+            expected = {
+                key: model.values.get(key) or ""
+                for key in ("chipmem_size", "bogomem_size")
+            }
+        return all((self.config.get(key) or "") == value
+                   for key, value in expected.items())
 
     def _variant_selected(self, index: int) -> None:
         model = self.config.base_model
@@ -200,15 +210,9 @@ class MachineBar(Widget):
         variants = [Item(v.description, data=v.description) for v in variant_list]
         if not same_items(variants, self.variant_choice.items):
             self.variant_choice.set_items(variants)
-        current_kickstart = self.config.get("kickstart_rom_file") or ""
         chosen = 0
-        for i, v in enumerate(variant_list):
-            if not v.kickstart_ids:
-                continue
-            path = find_rom(v.kickstart_ids)
-            if path and path == current_kickstart and all(
-                (self.config.get(k) or "") == val for k, val in v.values
-            ):
+        for i, variant in enumerate(variant_list):
+            if self._variant_is_current(variant):
                 chosen = i
                 break
         self.variant_choice.set_index(chosen)

@@ -858,6 +858,14 @@ void gui_disk_image_change(int unitnum, const TCHAR *name, bool writeprotected)
     }
 }
 
+int amiga_floppy_writeprotected(int drive)
+{
+    if (drive < 0 || drive > 3) {
+        return 1;
+    }
+    return currprefs.floppy_read_only || currprefs.floppyslots[drive].forcedwriteprotect;
+}
+
 const char *amiga_get_floppy_path(int drive)
 {
     if (drive < 0 || drive > 3) {

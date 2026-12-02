@@ -402,7 +402,9 @@ extern "C" int cracker_uae_debug_readmem(unsigned int addr, unsigned char *out,
                                           int len);
 extern "C" void fsuae_messages_post_insert_floppy(const char *path);
 extern "C" void fsuae_messages_post_insert_floppy_drive(int drive, const char *path);
+extern "C" void fsuae_messages_post_write_protect(int drive, int protect);
 const char *amiga_get_floppy_path(int drive);
+int amiga_floppy_writeprotected(int drive);
 void disk_eject(int num);
 extern "C" void fsuae_messages_post_reset(void);
 extern "C" bool fsuae_messages_post_libtrace(const char *command);
@@ -573,7 +575,7 @@ static void *dbg_client_thread(void *arg)
         } else if (!strncasecmp(line, "help", 4)) {
             dbg_reply(fd,
                       "OK commands: ping, help, frames, regs, mem <hexaddr> <len>, "
-                      "floppy [<drive>] <path|name>, floppy status, floppies, floppy logtrack on|off, floppysound on|off [set], reset, libtrace config|output|task|enable <value>, "
+                      "floppy [<drive>] <path|name>, floppy status, floppies, floppy protect <drive> on|off, floppy logtrack on|off, floppysound on|off [set], reset, libtrace config|output|task|enable <value>, "
                       "debug [UAE command|status|detach], screenshot [path], quit");
         } else if (!strncmp(line, "debug", 5) && (!line[5] || line[5] == ' ')) {
             const char *command = line + 5;
@@ -640,11 +642,25 @@ static void *dbg_client_thread(void *arg)
             int pos = 0;
             for (int d = 0; d < 4; d++) {
                 const char *floppy = amiga_get_floppy_path(d);
-                pos += snprintf(out + pos, sizeof(out) - pos, "DF%d: %s\n", d,
-                                floppy && floppy[0] ? floppy : "(empty)");
+                pos += snprintf(out + pos, sizeof(out) - pos, "DF%d: %s [%s]\n", d,
+                                floppy && floppy[0] ? floppy : "(empty)",
+                                amiga_floppy_writeprotected(d) ? "ro" : "rw");
                 if (pos >= (int) sizeof(out)) break;
             }
             dbg_reply(fd, "OK floppy status\n%s", out);
+        } else if (!strncmp(line, "floppy protect", 14) &&
+                   (!line[14] || line[14] == ' ')) {
+            int drive = -1;
+            char mode[16] = "";
+            if (sscanf(line + 14, "%d %15s", &drive, mode) == 2 &&
+                drive >= 0 && drive < 4 &&
+                (!strcasecmp(mode, "on") || !strcasecmp(mode, "off"))) {
+                int protect = !strcasecmp(mode, "on");
+                fsuae_messages_post_write_protect(drive, protect);
+                dbg_reply(fd, "OK floppy protect %d %s", drive, protect ? "on" : "off");
+            } else {
+                dbg_reply(fd, "ERR usage: floppy protect <drive 0-3> on|off");
+            }
         } else if (!strncmp(line, "floppy", 6) && (!line[6] || line[6] == ' ')) {
             char argbuf[10000];
             snprintf(argbuf, sizeof(argbuf), "%s", line + 6);

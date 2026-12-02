@@ -23,20 +23,21 @@ def model_variants(model: BaseModel) -> list[Variant]:
     """The model's variants, its default first."""
     variants = [Variant(model.id, describe(model))]
     if model.id == "A500":
-        # Kickstart 1.2 variants: plain 512 KB, and with the 512 KB of slow memory.
-        variants.append(
-            Variant(
-                model.id,
-                "Kickstart 1.2 · 512 KB",
-                (5,),
-                (("chipmem_size", "1"), ("bogomem_size", "0")),
-            )
-        )
+        # The base model is Kickstart 1.2 with 512 KB. Further variants keep 1.2
+        # with the slow memory, and offer the classic Kickstart 1.3.
         variants.append(
             Variant(
                 model.id,
                 "Kickstart 1.2 · 512 KB + 512 KB slow",
                 (5,),
+                (("chipmem_size", "1"), ("bogomem_size", "2")),
+            )
+        )
+        variants.append(
+            Variant(
+                model.id,
+                "Kickstart 1.3 · 512 KB + 512 KB slow",
+                (6,),
                 (("chipmem_size", "1"), ("bogomem_size", "2")),
             )
         )

@@ -121,9 +121,10 @@ void fsuae_floppy_handle_command(int launch, int request, int drive, const char 
     floppy_request command{launch, request, path};
     struct floppyslot *slot = &changed_prefs.floppyslots[drive];
     if (path[0] && slot->dfxtype < 0) {
-        std::string reason = "DF" + std::to_string(drive) + " is disabled; enable it first";
-        fsuae_floppy_reject(drive, command, reason.c_str());
-        return;
+        // cracker-uae: enable a disabled drive for this insertion when possible.
+        slot->dfxtype = 0;
+        currprefs.floppyslots[drive].dfxtype = 0;
+        SDL_Log("Enabling DF%d for the insertion", drive);
     }
     if (SDL_strlen(path) > FSUAE_FLOPPY_MAX_PATH) {
         fsuae_floppy_reject(drive, command, "The path is too long");

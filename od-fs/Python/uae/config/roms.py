@@ -34,7 +34,7 @@ class ModelRomPaths:
 _KICKSTART_310_A4000 = ModelRoms("Kickstart 3.1 (40.068) A4000", (16, 31))
 
 MODEL_ROMS = {
-    "A500": ModelRoms("Kickstart 1.3 (34.005)", (6,)),
+    "A500": ModelRoms("Kickstart 1.2 (33.180)", (5,)),
     "A500+": ModelRoms("Kickstart 2.04 (37.175) A500+", (7,)),
     "A600": ModelRoms("Kickstart 2.05 (37.350) A600", (10,)),
     "A1000": ModelRoms("Kickstart 1.2 (33.180)", (5,)),

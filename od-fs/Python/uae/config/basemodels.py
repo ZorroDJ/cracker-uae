@@ -25,6 +25,17 @@ from uae.options.blacklisted import blacklisted_uae_options
 
 Option = tuple[str, str]
 
+# cracker-uae defaults shared by every model: floppies write-protected, DF0 floppy
+# sound on with the external A500 sample set.
+_MODEL_DEFAULTS: tuple[Option, ...] = (
+    ("floppy0wp", "true"),
+    ("floppy1wp", "true"),
+    ("floppy2wp", "true"),
+    ("floppy3wp", "true"),
+    ("floppy0sound", "-1"),
+    ("floppy0soundext", "A500"),
+)
+
 
 @dataclass(frozen=True)
 class BaseModel:
@@ -71,6 +82,10 @@ def _table(text: str) -> tuple[Option, ...]:
         if key in ("floppy0", "floppy1", "floppy2", "floppy3"):
             value = ""
         options.append((key, value))
+    present = {key for key, _ in options}
+    for key, value in _MODEL_DEFAULTS:
+        if key not in present:
+            options.append((key, value))
     return tuple(options)
 
 

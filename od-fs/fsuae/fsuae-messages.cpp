@@ -332,6 +332,16 @@ void fsuae_messages_post_insert_floppy_drive(int drive, const char *path)
     }
 }
 
+void fsuae_messages_post_write_protect(int drive, int protect)
+{
+    if (g_channel && drive >= 0 && drive < 4) {
+        // <launch>\n<request>\n<drive>\n<1|0>; request 0 means not a request.
+        std::string command = std::string("0\n0\n") + std::to_string(drive) + "\n" +
+                              (protect ? "1" : "0");
+        fsapp_channel_post_message(g_channel, FSUAE_MESSAGES_WRITE_PROTECT, command.c_str());
+    }
+}
+
 void fsuae_messages_post_insert_floppy(const char *path)
 {
     fsuae_messages_post_insert_floppy_drive(0, path);
