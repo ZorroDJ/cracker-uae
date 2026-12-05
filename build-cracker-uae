@@ -1,0 +1,240 @@
+#!/usr/bin/env bash
+#
+# Build and install cracker-uae.
+#
+# Defaults to an out-of-tree build in .tmp/abuild and an install under
+# .tmp/prefix, so no root is needed. Use --system to install under /usr/local
+# (sudo is requested when needed) or --prefix DIR to choose a prefix.
+#
+# On Debian/Ubuntu missing build packages are installed with apt-get, asking for
+# the sudo password if required. --no-deps skips that check.
+#
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$ROOT"
+
+PREFIX="$ROOT/.tmp/prefix"
+BUILD_DIR="$ROOT/.tmp/abuild"
+JOBS="$(nproc 2>/dev/null || echo 2)"
+CHECK_DEPS=1
+SYSTEM=0
+CLEAN=0
+
+usage() {
+	cat <<EOF
+Uso: ./build-cracker-uae [opzioni]
+
+  --prefix DIR   installa in DIR (default: $ROOT/.tmp/prefix)
+  --system       installa in /usr/local
+  --jobs N       compilazione parallela (default: $JOBS)
+  --no-deps      non controllare/installare i pacchetti di build
+  --clean        rimuove la directory di build prima di configurare
+  -h, --help     mostra questo aiuto
+
+Ambiente di build: $BUILD_DIR
+EOF
+}
+
+die() {
+	echo "Errore: $*" >&2
+	exit 1
+}
+
+while [ $# -gt 0 ]; do
+	case "$1" in
+		--prefix)
+			[ $# -ge 2 ] || die "--prefix richiede un valore"
+			PREFIX="$2"
+			shift 2
+			;;
+		--system)
+			SYSTEM=1
+			PREFIX="/usr/local"
+			shift
+			;;
+		--jobs)
+			[ $# -ge 2 ] || die "--jobs richiede un valore"
+			JOBS="$2"
+			shift 2
+			;;
+		--no-deps)
+			CHECK_DEPS=0
+			shift
+			;;
+		--clean)
+			CLEAN=1
+			shift
+			;;
+		-h|--help)
+			usage
+			exit 0
+			;;
+		*)
+			die "opzione sconosciuta: $1"
+			;;
+	esac
+done
+
+case "$PREFIX" in
+	/*) ;;
+	*) PREFIX="$ROOT/$PREFIX" ;;
+esac
+
+SUDO=""
+if [ "$(id -u)" -ne 0 ]; then
+	if command -v sudo >/dev/null 2>&1; then
+		SUDO="sudo"
+	else
+		SUDO=""
+	fi
+fi
+
+# ---------------------------------------------------------------------------
+# Dipendenze di build (Debian/Ubuntu)
+# ---------------------------------------------------------------------------
+
+packages=(
+	build-essential
+	autoconf
+	automake
+	libtool
+	pkg-config
+	gettext
+	zip
+	python3-dev
+	libglib2.0-dev
+	libglib2.0-dev-bin
+	libfreetype-dev
+	libharfbuzz-dev
+	libfribidi-dev
+	libpng-dev
+	zlib1g-dev
+	libzstd-dev
+	libflac-dev
+	libmpg123-dev
+	libmpeg2-4-dev
+	libportmidi-dev
+	libpcap-dev
+	libasound2-dev
+	libx11-dev
+	libdrm-dev
+	libdecor-0-dev
+	libdbus-1-dev
+	libwebp-dev
+	libgl-dev
+	libsdl3-dev
+	libsdl3-image-dev
+)
+
+missing=()
+
+have_pkg() {
+	command -v dpkg-query >/dev/null 2>&1 || return 0
+	dpkg-query -W -f='${Status}' "$1" 2>/dev/null | grep -q "install ok installed"
+}
+
+have_cmd() {
+	command -v "$1" >/dev/null 2>&1
+}
+
+check_deps() {
+	if ! command -v apt-get >/dev/null 2>&1; then
+		echo "apt-get non disponibile: salto il controllo pacchetti."
+		return
+	fi
+
+	for p in "${packages[@]}"; do
+		have_pkg "$p" || missing+=("$p")
+	done
+
+	# Comandi essenziali, anche se i pacchetti risultano presenti.
+	for c in gcc g++ make autoconf automake libtoolize pkg-config msgfmt zip; do
+		have_cmd "$c" || missing+=("cmd:$c")
+	done
+
+	if [ "${#missing[@]}" -eq 0 ]; then
+		echo "Dipendenze di build: OK"
+		return
+	fi
+
+	echo "Mancano pacchetti/strumenti necessari alla build:"
+	for m in "${missing[@]}"; do
+		echo "  - ${m#cmd:}"
+	done
+
+	[ -n "$SUDO" ] || [ "$(id -u)" -eq 0 ] || \
+		echo "sudo non trovato: apt-get potrebbe chiedere i privilegi di root."
+
+	echo "Installazione con apt-get..."
+	$SUDO apt-get update || true
+
+	failed=()
+	for m in "${missing[@]}"; do
+		case "$m" in
+			cmd:*) continue ;;
+		esac
+		if ! $SUDO apt-get install -y "$m"; then
+			failed+=("$m")
+		fi
+	done
+
+	if [ "${#failed[@]}" -gt 0 ]; then
+		echo "Impossibile installare: ${failed[*]}" >&2
+		echo "Installa a mano i pacchetti mancanti e riprova (o usa --no-deps)." >&2
+		exit 1
+	fi
+
+	for c in gcc g++ make autoconf automake libtoolize pkg-config msgfmt zip; do
+		have_cmd "$c" || die "comando essenziale non disponibile dopo l'installazione: $c"
+	done
+}
+
+[ "$CHECK_DEPS" -eq 1 ] && check_deps
+
+# ---------------------------------------------------------------------------
+# Build
+# ---------------------------------------------------------------------------
+
+if [ "$CLEAN" -eq 1 ]; then
+	rm -rf "$BUILD_DIR"
+fi
+
+if [ ! -x "$ROOT/configure" ]; then
+	echo "configure assente: eseguo ./bootstrap"
+	./bootstrap
+fi
+
+mkdir -p "$BUILD_DIR"
+cd "$BUILD_DIR"
+
+configured_prefix=""
+[ -f .configured-prefix ] && configured_prefix="$(cat .configured-prefix)"
+
+if [ ! -f Makefile ] || [ "$configured_prefix" != "$PREFIX" ]; then
+	echo "Configurazione con prefisso: $PREFIX"
+	"$ROOT/configure" --prefix="$PREFIX"
+	printf '%s\n' "$PREFIX" > .configured-prefix
+fi
+
+echo "Compilazione con $JOBS job..."
+make -j"$JOBS"
+
+if ! mkdir -p "$PREFIX" 2>/dev/null; then
+	[ -n "$SUDO" ] || die "prefisso non scrivibile e sudo non disponibile: $PREFIX"
+	$SUDO mkdir -p "$PREFIX"
+fi
+if [ ! -w "$PREFIX" ]; then
+	[ -n "$SUDO" ] || die "prefisso non scrivibile e sudo non disponibile: $PREFIX"
+	SUDO_INSTALL="$SUDO"
+else
+	SUDO_INSTALL=""
+fi
+
+echo "Installazione in: $PREFIX"
+$SUDO_INSTALL make install
+
+echo
+echo "Fatto."
+echo "Binario: $PREFIX/bin/fs-uae"
+echo "Per ricompilare dopo una modifica: cd \"$BUILD_DIR\" && make -j\"$JOBS\""

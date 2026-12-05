@@ -1153,10 +1153,14 @@ endif()
 
 if(WINUAE_UNIX_WITH_CAPS)
     set(WINUAE_UNIX_ENABLE_CAPS ON)
+    set(WINUAE_UNIX_INTERNAL_CAPS ON)
     target_compile_definitions(winuae_unix_core_defs INTERFACE
         CAPS=1
         WINUAE_UNIX_WITH_CAPS=1
     )
+    add_subdirectory(libipf)
+    target_link_libraries(winuae_core PRIVATE ipf::ipf)
+    target_include_directories(winuae_core PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/libipf")
     list(APPEND WINUAE_UNIX_EXTRA_SOURCES
         od-win32/caps/caps_win32.cpp
     )
@@ -2279,6 +2283,9 @@ target_sources(winuae_core PRIVATE ${WINUAE_CORE_SOURCES})
 
 if(WINUAE_UNIX_BUILD_EXECUTABLE)
     add_executable(winuae_unix $<TARGET_OBJECTS:winuae_core>)
+    if(WINUAE_UNIX_INTERNAL_CAPS)
+        target_link_libraries(winuae_unix PRIVATE ipf::ipf)
+    endif()
     if(TARGET winuae_86box)
         target_sources(winuae_unix PRIVATE $<TARGET_OBJECTS:winuae_86box>)
     endif()

@@ -1520,7 +1520,8 @@ static int drive_insert (drive *drv, struct uae_prefs *p, int dnum, const TCHAR 
 #ifdef CAPS
 	} else if (strncmp ((char*)buffer, "CAPS", 4) == 0) {
 
-		drv->wrprot = true;
+		/* The IPF itself is never written; modifications live in the delta. */
+		drv->wrprot = drv->forcedwrprot;
 		if (!caps_loadimage(drv->diskfile, drv->drvnum, &num_tracks)) {
 			zfile_fclose(drv->diskfile);
 			drv->diskfile = NULL;
@@ -3028,6 +3029,9 @@ static void drive_write_data (drive *drv)
 		}
 		return;
 	case ADF_IPF:
+#ifdef CAPS
+		caps_savetrack(drv->bigmfmbuf, drv->tracktiming, drv->drvnum, tr, drv->tracklen);
+#endif
 		break;
 	case ADF_SCP:
 		break;

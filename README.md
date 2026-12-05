@@ -66,6 +66,28 @@ are supported. The DMS decoder unpacks data tracks 0..83; track 80 is
 still FILEID.DIZ only when small. `floppy logtrack on` shows the geometry
 (84 cylinders load as tracks=168, 11 sectors).
 
+## IPF support (native libipf) ##
+
+Full read/write support for Interchangeable Preservation Format disk images, via a
+**native, stand-alone decoder** (`libipf/`, no external CAPS library required):
+
+- Pure decoding engine written from the published IPF format specification: ring-buffer
+  track encoding, forward/backward gap streams, density decoding (CopyLock/Speedlock/ABA
+  families), MFM fixup and overlap/splice computation.
+- Writes never touch the image: a side-car `.delta` file beside the `.ipf` stores the
+  modified tracks (delete it to get the pristine image back).
+- Bonus: a complete native WD1772-style FDC emulator with IRQ/DRQ (`ipf_fdc_*`).
+- Validated bit-perfect against a reference loader on **481 images / 79,327 tracks**
+  (1987-1990) — 99.89% of non-fuzzy tracks byte-identical, weak/fuzzy handling included;
+  spot-checks on random subsets reach 100%.
+- In-emulator A/B: rebuild with the optional reference backend (`IPF_BACKEND=vendor`) and
+  flip backends at runtime to diff behaviors on the same machine.
+
+Insert an IPF the usual way (`floppy0 = /path/game.ipf` in the config; `floppy <path>` from
+the debug server works too). See [libipf/README.md](libipf/README.md) for the full API and
+verification numbers.
+
+
 ## Libtrace++ (Libtrace port to FS-UAE 5) ##
 [libtrace](https://lallafa.de/blog/2016/09/libtrace-a-library-function-tracer-for-fs-uae/) by lallafa with fixes & extensions. Now you can easily trace also BCPL system calls from Kickstart 1.x (backend LVO non-JMP and BCPL calls profiles)! **Please don't enable JIT for best results!**, es: set CRACKER_UAE_LIBTRACE=1 on shell, like:
 ```

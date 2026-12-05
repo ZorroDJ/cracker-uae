@@ -94,6 +94,13 @@ AM_CXXFLAGS += $(CM_CFLAGS)
 # Pre-processor ---------------------------------------------------------------
 
 AM_CPPFLAGS += @OS_CPPFLAGS@
+if WITH_CAPS_REFERENCE
+AM_CPPFLAGS += -DHAVE_CAPS_REFERENCE=1
+endif
+AM_CPPFLAGS += -I$(srcdir)/libipf
+if WITH_CAPS_REFERENCE
+AM_CPPFLAGS += -I$(srcdir)/libipf/caps/Core -I$(srcdir)/libipf/caps/Compatibility/Posix -I$(srcdir)/libipf/caps/Compatibility/GCC4x -I$(srcdir)/libipf/caps/Codec -I$(srcdir)/libipf/caps/CAPSImg -I$(srcdir)/libipf/caps/Device -I$(srcdir)/libipf/caps/LibIPF
+endif
 AM_CPPFLAGS += -DUAE -DFSUAE -DFSEMU
 
 # WinUAE/CHD code checks for PTR64 in a header
@@ -737,6 +744,31 @@ libuae_a_SOURCES = \
 	od-win32/caps/caps_win32.h \
 	od-win32/caps/CapsAPI.h \
 	od-win32/caps/Comtype.h \
+	libipf/ipf.cpp \
+	libipf/own/ipf_own.cpp \
+	libipf/own/ipf_fdc.cpp \
+	libipf/caps/Codec/CTRawCodec.cpp \
+	libipf/caps/Codec/CTRawCodecDecompressor.cpp \
+	libipf/caps/Codec/DiskEncoding.cpp \
+	libipf/caps/Core/BaseFile.cpp \
+	libipf/caps/Core/BitBuffer.cpp \
+	libipf/caps/Core/CRC.cpp \
+	libipf/caps/Core/DiskFile.cpp \
+	libipf/caps/Core/MemoryFile.cpp \
+	libipf/caps/CAPSImg/CapsAPI.cpp \
+	libipf/caps/CAPSImg/CapsFDCEmulator.cpp \
+	libipf/caps/CAPSImg/CapsFormatMFM.cpp \
+	libipf/caps/CAPSImg/CapsImage.cpp \
+	libipf/caps/CAPSImg/CapsImageStd.cpp \
+	libipf/caps/CAPSImg/CAPSImg.cpp \
+	libipf/caps/CAPSImg/CapsLoader.cpp \
+	libipf/caps/CAPSImg/DiskImage.cpp \
+	libipf/caps/CAPSImg/DiskImageFactory.cpp \
+	libipf/caps/CAPSImg/StreamCueImage.cpp \
+	libipf/caps/CAPSImg/StreamImage.cpp \
+	libipf/caps/CAPSImg/stdafx.cpp \
+	libipf/caps/Compatibility/Posix/posixfix.cpp \
+	libipf/ipf.h \
 	od-win32/darkmode.h \
 	od-win32/debug_win32.h \
 	od-win32/direct3d.h \

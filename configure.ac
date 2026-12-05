@@ -1143,6 +1143,7 @@ AC_DEFINE([FPU_UAE], [1], [Define to 1])
 
 # Write Makefile
 
+AM_CONDITIONAL([WITH_CAPS_REFERENCE], [test -d "$srcdir/libipf/caps/LibIPF"])
 AC_CONFIG_FILES([
     Makefile
     od-fs/fsuae-build.h
