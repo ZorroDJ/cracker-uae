@@ -61,12 +61,15 @@ debug detach     → rilascia il controllo remoto
 ```
 
 ### Extended floppy tracks ###
+
+Back in the days, it was common, when fast-releasing (ex. 0day WAREZ), to just add one track to disk (81), put here a bit of demo/trainer/crack, the go back to the original chain of load. I still have some disks of this type, but no *UAE emulator supports it. Until now.
+
 ADF and DMS images with up to 84 cylinders (tracks 0-83, 924 KiB DD)
 are supported. The DMS decoder unpacks data tracks 0..83; track 80 is
 still FILEID.DIZ only when small. `floppy logtrack on` shows the geometry
 (84 cylinders load as tracks=168, 11 sectors).
 
-## IPF support (native libipf) ##
+## IPF support (native libipf, 100% open-source!) ##
 
 Full read/write support for Interchangeable Preservation Format disk images, via a
 **native, stand-alone decoder** (`libipf/`, no external CAPS library required):
@@ -86,7 +89,6 @@ Full read/write support for Interchangeable Preservation Format disk images, via
 Insert an IPF the usual way (`floppy0 = /path/game.ipf` in the config; `floppy <path>` from
 the debug server works too). See [libipf/README.md](libipf/README.md) for the full API and
 verification numbers.
-
 
 ## Libtrace++ (Libtrace port to FS-UAE 5) ##
 [libtrace](https://lallafa.de/blog/2016/09/libtrace-a-library-function-tracer-for-fs-uae/) by lallafa with fixes & extensions. Now you can easily trace also BCPL system calls from Kickstart 1.x (backend LVO non-JMP and BCPL calls profiles)! **Please don't enable JIT for best results!**, es: set CRACKER_UAE_LIBTRACE=1 on shell, like:
