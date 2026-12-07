@@ -8146,6 +8146,7 @@ static bool debug_line(TCHAR *input)
 }
 
 #ifdef FSUAE
+extern "C" void cracker_uae_debug_io_execute(const char *request, char *out, int size);
 namespace {
 struct TcpDebugger {
 	std::mutex mutex;
@@ -8153,6 +8154,7 @@ struct TcpDebugger {
 	bool owned = false, halted = false, pending = false;
 	bool busy = false, executing = false, done = false, abandoned = false;
 	bool release = false;
+	bool io = false;
 	bool interrupt_requested = false;
 	uaecptr last_pc = 0;
 	std::string command, response;
@@ -8174,13 +8176,25 @@ void tcp_debugger_complete(const std::string& response)
 	if (tcp_debugger.abandoned) tcp_debugger.busy = false;
 	tcp_debugger.changed.notify_all();
 }
+
+void tcp_debugger_run_io(std::unique_lock<std::mutex>& lock)
+{
+	std::string request = tcp_debugger.command;
+	tcp_debugger.pending = false;
+	tcp_debugger.executing = true;
+	lock.unlock();
+	char output[8192] = {};
+	cracker_uae_debug_io_execute(request.c_str(), output, sizeof(output));
+	lock.lock();
+	tcp_debugger_complete(output);
+}
 }
 
-int debug_tcp_command(const char *cmd, char *out, int size)
+static int debug_tcp_submit(const char *cmd, char *out, int size, bool io)
 {
 	if (!out || size <= 0) return -1;
 	std::unique_lock<std::mutex> lock(tcp_debugger.mutex);
-	if (cmd && !strcmp(cmd, "status")) {
+	if (!io && cmd && !strcmp(cmd, "status")) {
 		snprintf(out, size, "OK debug %s last_stop_pc=%08x\n",
 			tcp_debugger.halted ? "halted" : "running", tcp_debugger.last_pc);
 		return 0;
@@ -8192,6 +8206,7 @@ int debug_tcp_command(const char *cmd, char *out, int size)
 	tcp_debugger.busy = true;
 	tcp_debugger.done = tcp_debugger.executing = tcp_debugger.abandoned = false;
 	tcp_debugger.command = cmd && cmd[0] ? cmd : "r";
+	tcp_debugger.io = io;
 	tcp_debugger.pending = true;
 	tcp_debugger.changed.notify_all();
 	if (!tcp_debugger.changed.wait_for(lock, std::chrono::seconds(20), [] {
@@ -8200,7 +8215,8 @@ int debug_tcp_command(const char *cmd, char *out, int size)
 		if (tcp_debugger.pending) {
 			tcp_debugger.pending = false;
 			tcp_debugger.busy = false;
-			if (tcp_debugger.owned) tcp_debugger.release = true;
+			if (tcp_debugger.owned && tcp_debugger.interrupt_requested && !tcp_debugger.halted)
+				tcp_debugger.release = true;
 			tcp_debugger.changed.notify_all();
 			snprintf(out, size, "ERR debugger timeout; queued command cancelled\n");
 		} else {
@@ -8214,6 +8230,16 @@ int debug_tcp_command(const char *cmd, char *out, int size)
 	return 0;
 }
 
+int debug_tcp_command(const char *cmd, char *out, int size)
+{
+	return debug_tcp_submit(cmd, out, size, false);
+}
+
+int debug_tcp_io(const char *request, char *out, int size)
+{
+	return debug_tcp_submit(request, out, size, true);
+}
+
 void debug_tcp_release(void)
 {
 	std::lock_guard<std::mutex> lock(tcp_debugger.mutex);
@@ -8224,7 +8250,7 @@ void debug_tcp_release(void)
 void debug_tcp_poll(void)
 {
 	// Called at the frame boundary on the emulation thread, not by TCP workers.
-	std::lock_guard<std::mutex> lock(tcp_debugger.mutex);
+	std::unique_lock<std::mutex> lock(tcp_debugger.mutex);
 	if (tcp_debugger.release && tcp_debugger.pending) {
 		tcp_debugger.pending = false;
 		tcp_debugger_complete("ERR debugger released; queued command cancelled\n");
@@ -8234,6 +8260,10 @@ void debug_tcp_poll(void)
 		tcp_debugger.release = false;
 	}
 	if (!tcp_debugger.pending || tcp_debugger.halted) return;
+	if (tcp_debugger.io) {
+		tcp_debugger_run_io(lock);
+		return;
+	}
 	if (gdb_server_connected() || (debugger_active && !tcp_debugger.owned)) {
 		tcp_debugger.pending = false;
 		tcp_debugger_complete("ERR another debugger owns the CPU\n");
@@ -8281,6 +8311,10 @@ static void debug_tcp_loop(void)
 			return;
 		}
 		if (!tcp_debugger.pending) continue;
+		if (tcp_debugger.io) {
+			tcp_debugger_run_io(lock);
+			continue;
+		}
 		std::string command = tcp_debugger.command;
 		tcp_debugger.pending = false;
 		tcp_debugger.executing = true;

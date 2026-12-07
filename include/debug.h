@@ -67,6 +67,9 @@ extern void debug_parser (const TCHAR *cmd, TCHAR *out, uae_u32 outsize);
 #ifdef FSUAE
 // TCP workers submit commands; only the emulation thread runs the parser.
 int debug_tcp_command(const char *cmd, char *out, int size);
+// Non-console I/O is executed at an emulation-thread boundary, or in the
+// debugger's wait loop when stopped. It never acquires or resumes the CPU.
+int debug_tcp_io(const char *request, char *out, int size);
 void debug_tcp_poll(void);
 void debug_tcp_release(void);
 #endif

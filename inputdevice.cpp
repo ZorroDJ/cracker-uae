@@ -3426,6 +3426,18 @@ static int getbuttonstate (int joy, int button)
 
 static int pc_mouse_buttons[MAX_JPORTS];
 
+/* Debug-server entry point: set a joystick button directly, bypassing
+ * the (fs-uae stubbed) native joystick device path. */
+void cracker_joybutton (int joy, int button, int state)
+{
+    if (joy < 0 || joy >= MAX_JPORTS || button < 0 || button >= ID_BUTTON_TOTAL)
+        return;
+    if (state)
+        joybutton[joy] |= 1 << button;
+    else
+        joybutton[joy] &= ~(1 << button);
+}
+
 static int getvelocity (int num, int subnum, int pct)
 {
 	if (pct > 1000)

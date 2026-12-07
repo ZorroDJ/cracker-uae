@@ -14,17 +14,23 @@
 #include "newcpu.h"
 #include "debug.h"
 #include "memory.h"
+#include "inputdevice.h"
 #include <stdio.h>
+#include <sstream>
+#include <string>
 
-extern "C" void cracker_uae_debug_regs(char *out, int size)
+extern void cracker_joybutton(int joy, int button, int state);
+
+static void cracker_debug_regs(char *out, int size)
 {
+    MakeSR();
     snprintf(out, size,
-        "PC=%08X SR=%04X USP=%08X ISP=%08X\n"
+        "OK regs\nPC=%08X SR=%04X USP=%08X ISP=%08X\n"
         "D0=%08X D1=%08X D2=%08X D3=%08X\n"
         "D4=%08X D5=%08X D6=%08X D7=%08X\n"
         "A0=%08X A1=%08X A2=%08X A3=%08X\n"
         "A4=%08X A5=%08X A6=%08X A7=%08X\n",
-        (unsigned)regs.pc, (unsigned)regs.sr, (unsigned)regs.usp, (unsigned)regs.isp,
+        (unsigned)m68k_getpc(), (unsigned)regs.sr, (unsigned)regs.usp, (unsigned)regs.isp,
         (unsigned)regs.regs[0], (unsigned)regs.regs[1],
         (unsigned)regs.regs[2], (unsigned)regs.regs[3],
         (unsigned)regs.regs[4], (unsigned)regs.regs[5],
@@ -35,12 +41,115 @@ extern "C" void cracker_uae_debug_regs(char *out, int size)
         (unsigned)regs.regs[14], (unsigned)regs.regs[15]);
 }
 
-extern "C" int cracker_uae_debug_readmem(unsigned int addr, unsigned char *out, int len)
+static bool cracker_debug_state(std::istringstream& input, int& state)
 {
-    for (int i = 0; i < len; i++) {
-        out[i] = (unsigned char)get_byte(addr + i);
+    input >> std::ws;
+    if (input.eof()) {
+        state = 1;
+        return true;
     }
-    return len;
+    if (!(input >> state) || (state != 0 && state != 1)) return false;
+    input >> std::ws;
+    return input.eof();
+}
+
+// Only debug_tcp_poll/debug_tcp_loop call this, on the emulation thread.
+// In particular, get_byte() and joystick state must not be accessed by TCP
+// workers: hardware reads can run chipset timing code, not just fetch bytes.
+extern "C" void cracker_uae_debug_io_execute(const char *request, char *out, int size)
+{
+#ifdef DEBUGGER
+    static unsigned int held[2];
+    static const char *const keys[] = { "up", "down", "left", "right", "fire0", "fire1" };
+    static const char *const events[2][4] = {
+        { "JOY1_UP", "JOY1_DOWN", "JOY1_LEFT", "JOY1_RIGHT" },
+        { "JOY2_UP", "JOY2_DOWN", "JOY2_LEFT", "JOY2_RIGHT" },
+    };
+    auto apply = [&](int port, int index, int state) {
+        if (index >= 4) {
+            cracker_joybutton(port, index - 4, state);
+            return true;
+        }
+        return inputdevice_uaelib(events[port][index], state ? "1" : "0") != 0;
+    };
+    std::istringstream input(request ? request : "");
+    std::string command;
+    input >> command;
+    snprintf(out, size, "ERR invalid I/O command");
+    if (command == "regs") {
+        input >> std::ws;
+        if (input.eof()) cracker_debug_regs(out, size);
+    } else if (command == "mem") {
+        unsigned int address;
+        int length;
+        if (!(input >> std::hex >> address >> std::dec >> length) || length <= 0) {
+            snprintf(out, size, "ERR usage: mem <hexaddr> <len>");
+            return;
+        }
+        input >> std::ws;
+        if (!input.eof()) return;
+        if (length > 256) length = 256;
+        if (address > 0xffffffffu - (unsigned)(length - 1)) return;
+        int pos = snprintf(out, size, "OK mem %08X %d\n", address, length);
+        for (int i = 0; i < length && pos < size; i++) {
+            if (!(i % 16)) pos += snprintf(out + pos, size - pos, "%08X:", address + i);
+            pos += snprintf(out + pos, size - pos, " %02X", (unsigned)get_byte_debug(address + i) & 0xff);
+            if (i % 16 == 15 || i == length - 1)
+                pos += snprintf(out + pos, size - pos, "\n");
+        }
+    } else if (command == "joy") {
+        int port, state = 1, index = -1;
+        std::string action;
+        if (!(input >> port >> action) || port < 0 || port > 1 || !cracker_debug_state(input, state)) {
+            snprintf(out, size, "ERR usage: joy <0|1> <up|down|left|right|fire0|fire1> [0|1]");
+            return;
+        }
+        for (int i = 0; i < 6; i++) if (action == keys[i]) index = i;
+        if (index < 0 || !apply(port, index, state)) {
+            snprintf(out, size, "ERR unknown joystick action: %s", action.c_str());
+            return;
+        }
+        if (state) held[port] |= 1u << index;
+        else held[port] &= ~(1u << index);
+        snprintf(out, size, "OK joy %d %s %d", port, action.c_str(), state);
+    } else if (command == "hold" || command == "unhold") {
+        input >> std::ws;
+        if (!input.eof()) return;
+        int count = 0;
+        for (int port = 0; port < 2; port++) {
+            for (int index = 0; index < 6; index++) {
+                if (!(held[port] & (1u << index))) continue;
+                apply(port, index, command == "hold" ? 1 : 0);
+                count++;
+            }
+            if (command == "unhold") held[port] = 0;
+        }
+        snprintf(out, size, "OK %s (%d)", command.c_str(), count);
+    } else if (command == "key") {
+        int state = 1;
+        std::string name;
+        if (!(input >> name) || !cracker_debug_state(input, state)) {
+            snprintf(out, size, "ERR usage: key <KEY_xxx> [0|1]");
+        } else if (name.compare(0, 4, "KEY_") != 0 ||
+                   !inputdevice_uaelib(name.c_str(), state ? "1" : "0")) {
+            snprintf(out, size, "ERR unknown key: %s", name.c_str());
+        } else {
+            snprintf(out, size, "OK key %s %d", name.c_str(), state);
+        }
+    }
+#else
+    snprintf(out, size, "ERR debugger support is not compiled in");
+#endif
+}
+
+extern "C" int cracker_uae_debug_io(const char *request, char *out, int size)
+{
+#ifdef DEBUGGER
+    return debug_tcp_io(request, out, size);
+#else
+    snprintf(out, size, "ERR debugger support is not compiled in\n");
+    return -1;
+#endif
 }
 
 extern "C" int cracker_uae_debug_command(const char *command, char *out, int size)

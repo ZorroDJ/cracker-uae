@@ -9,6 +9,9 @@ Hi Guys, welcome to this fork of FS-UAE, with some addictions for the **modern &
 - Enabled through --debug_server=1 --debug_server_port=23456, or equivalent environment variables.
 - `--debug_server_port=0` takes an ephemeral port, logged in the "Debug server listening" line.
 - Line-based protocol with OK/ERR replies and a . response terminator.
+- The greeting has its own `.` terminator. Consume it before sending commands,
+  then read each complete reply through its terminator. Payload lines beginning
+  with `.` are dot-stuffed; remove one leading dot when decoding them.
 
 ### Defaults ###
 - Floppies are **write-protected by default** on all four drives. Make a drive
@@ -29,10 +32,19 @@ Normal runs keep the single-instance lock. Debug runs lock by port instead, so s
 Lock failures return 2 (in use) or 3 (wait timeout) and are also logged.
 
 - Python client: tools/cracker-uae-debug.py.
+  Example: `python3 tools/cracker-uae-debug.py --port 23456 frames`.
+
 ### Remote commands ###
 - ping, help, frames
-- regs — CPU register dump
-- mem <hex-address> <length> — guest memory hex dump
+- regs — coherent CPU register snapshot, including the current instruction PC
+- mem <hex-address> <length> — guest memory hex dump (length is decimal, capped at 256 bytes)
+- joy <0|1> <up|down|left|right|fire0|fire1> [0|1] — hold/release an emulated
+  joystick input; port 0 is the first Amiga port (`JOY1_*` input events),
+  port 1 is the second, usual joystick port (`JOY2_*` input events).
+  Omitted state means 1 (pressed); send state 0 to release.
+- hold / unhold — reapply / release inputs held through `joy`
+- key <KEY_xxx> [0|1] — press/release a named Amiga key, e.g. `KEY_SPACE`,
+  `KEY_RETURN`, or `KEY_A`. Unknown keys and invalid states return `ERR`.
 - floppy [<drive 0-3>] <path|name> - insert an image; a readable path is
   used directly, a bare name is resolved in ~/FS-UAE/Floppies/ (or
   $CRACKER_UAE_FLOPPY_DIR) trying .adf/.adz/.dms/.ipf
@@ -59,6 +71,35 @@ debug x          → esce dal debugger e riprende
 debug status     → stato running/halted, senza interrompere
 debug detach     → rilascia il controllo remoto
 ```
+
+### Emulation-thread I/O and input automation ###
+
+`regs`, `mem`, `joy`, `key`, `hold`, and `unhold` are serialized on the
+emulation thread. They work while the CPU is running or stopped and preserve
+its state: input commands do **not** resume a breakpoint or debugger pause.
+Use `debug g` explicitly to continue. Memory-mapped hardware reads therefore
+run on the emulation thread too; they can still have the hardware's normal
+read side effects.
+
+Held inputs persist across client connections. Release a joystick input with
+state `0` or use `unhold` for all joystick inputs held by the server. Release
+keyboard keys separately, for example `key KEY_SPACE 0`. These commands inject
+emulated input; they do not replace the keyboard handler of a guest game.
+
+For example, `joy 1 up 1` holds UP on the second port, `joy 1 fire0 1` presses
+FIRE, and `joy 1 fire0 0` releases FIRE while leaving UP held. The caller
+chooses the hold duration. When diagnosing a breakpoint, these commands can
+change the input state while keeping the CPU stopped until `debug g`.
+
+### Debugger regression checks ###
+
+Live I/O regression (run against a fresh instance with the debug server enabled):
+`python3 tools/test_debug_server_io.py --port 23456`. This checks both joystick
+ports against CIA/JOYDAT, command validation, paused-PC preservation, and
+continued frame progress during repeated running hardware reads.
+The protocol client can also be checked without an emulator:
+`python3 tools/test_debug_server_protocol.py` (fragmented greeting/replies,
+long output, dot-stuffing, errors, and truncated connections).
 
 ### Extended floppy tracks ###
 

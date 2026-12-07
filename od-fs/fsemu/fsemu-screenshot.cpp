@@ -397,9 +397,7 @@ static void fsemu_screenshot_quit(void)
 #include "fsemu-frame.h"
 #include "fsemu-quit.h"
 
-extern "C" void cracker_uae_debug_regs(char *out, int size);
-extern "C" int cracker_uae_debug_readmem(unsigned int addr, unsigned char *out,
-                                          int len);
+extern "C" int cracker_uae_debug_io(const char *request, char *out, int size);
 extern "C" void fsuae_messages_post_insert_floppy(const char *path);
 extern "C" void fsuae_messages_post_insert_floppy_drive(int drive, const char *path);
 extern "C" void fsuae_messages_post_write_protect(int drive, int protect);
@@ -575,6 +573,7 @@ static void *dbg_client_thread(void *arg)
         } else if (!strncasecmp(line, "help", 4)) {
             dbg_reply(fd,
                       "OK commands: ping, help, frames, regs, mem <hexaddr> <len>, "
+                      "joy <0|1> <up|down|left|right|fire0|fire1> [0|1], hold, unhold, key <KEY_xxx> [0|1], "
                       "floppy [<drive>] <path|name>, floppy status, floppies, floppy protect <drive> on|off, floppy logtrack on|off, floppysound on|off [set], reset, libtrace config|output|task|enable <value>, "
                       "debug [UAE command|status|detach], screenshot [path], quit");
         } else if (!strncmp(line, "debug", 5) && (!line[5] || line[5] == ' ')) {
@@ -588,34 +587,17 @@ static void *dbg_client_thread(void *arg)
                 cracker_uae_debug_command(command, output.data(), output.size());
                 dbg_reply(fd, "%s", output.data());
             }
+        } else if ((!strncmp(line, "regs", 4) && (!line[4] || line[4] == ' ')) ||
+                   (!strncmp(line, "mem", 3) && (!line[3] || line[3] == ' ')) ||
+                   (!strncmp(line, "key", 3) && (!line[3] || line[3] == ' ')) ||
+                   (!strncmp(line, "joy", 3) && (!line[3] || line[3] == ' ')) ||
+                   (!strncmp(line, "unhold", 6) && (!line[6] || line[6] == ' ')) ||
+                   (!strncmp(line, "hold", 4) && (!line[4] || line[4] == ' '))) {
+            char output[8192] = {};
+            cracker_uae_debug_io(line, output, sizeof(output));
+            dbg_reply(fd, "%s", output);
         } else if (!strncasecmp(line, "frames", 6)) {
             dbg_reply(fd, "OK frames %d", fsemu_frame_counter());
-        } else if (!strncasecmp(line, "regs", 4)) {
-            char rb[1024];
-            cracker_uae_debug_regs(rb, sizeof(rb));
-            dbg_reply(fd, "OK regs\n%s", rb);
-        } else if (!strncasecmp(line, "mem", 3)) {
-            unsigned int addr = 0;
-            int len = 0;
-            if (sscanf(line, "mem %x %d", &addr, &len) == 2 && len > 0) {
-                if (len > 256) {
-                    len = 256;
-                }
-                unsigned char mbuf[256];
-                char out[8192];
-                int pos = 0;
-                cracker_uae_debug_readmem(addr, mbuf, len);
-                for (int i = 0; i < len; i += 16) {
-                    pos += snprintf(out + pos, sizeof(out) - pos, "%08X:", addr + i);
-                    for (int j = 0; j < 16 && i + j < len; j++) {
-                        pos += snprintf(out + pos, sizeof(out) - pos, " %02X", mbuf[i + j]);
-                    }
-                    pos += snprintf(out + pos, sizeof(out) - pos, "\n");
-                }
-                dbg_reply(fd, "OK mem %08X %d\n%s", addr, len, out);
-            } else {
-                dbg_reply(fd, "ERR usage: mem <hexaddr> <len>");
-            }
         } else if (!strncmp(line, "floppy logtrack", 15) &&
                    (!line[15] || line[15] == ' ')) {
             const char *p = line + 15;
