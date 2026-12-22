@@ -32,6 +32,20 @@ int  ipf_save_track(int drive, int track, const uint16_t *mfmbuf,
                     const uint16_t *timing, int tracklen);
 ```
 
+Raw bit-cell analysis (used by undisk/tools; caller frees `out->cells`):
+
+```c
+struct ipf_cells { uint8_t *cells; size_t cell_count; int cylinders, heads, overlap; };
+int ipf_track_cells(int drive, int track, struct ipf_cells *out);
+```
+
+`cells[]` has one byte per MFM cell (`0`/`1`, `2` = weak/flaky), plus the
+declared geometry and read-splice position.  The native parser also exposes
+`ipf_own::parse_options` (`update_overlap` = CAPS `DI_LOCK_NOUPDATE`,
+`preserve_bit_length` = `DI_LOCK_TRKBIT`), exact overlap in bits, weak ranges,
+low-level block descriptors/gap modes, IMGE density type and per-byte density
+timing (`byte_timing`, distinct from the legacy cumulative `timing` array).
+
 Plus a complete FDC emulator (`ipf_fdc_*`) for controller-level emulation
 with IRQ/DRQ/track callbacks.
 
@@ -69,3 +83,15 @@ library gains the comparison backend, without it only the native decoder is
 built. The CAPS sources are licensed under the KryoFlux non-commercial source
 license, see `caps/LICENCE.txt` — they are *not* required to build or use
 libipf, which is fully independent code.
+
+## Native parser regression tests
+
+`own/tests/test_ipf_own.cpp` is a self-contained synthetic test suite covering
+wrapping weak fields, MFM clock recovery after weak data, raw-to-weak
+transitions, exact splice/non-byte-aligned lengths, legacy read compatibility
+and CRC checks. Run from `libipf/own`:
+
+```sh
+c++ -std=c++11 -O2 -Wall ipf_own.cpp tests/test_ipf_own.cpp -o /tmp/test_ipf_own
+/tmp/test_ipf_own
+```

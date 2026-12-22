@@ -109,10 +109,12 @@ struct stream {
 struct ring {
 	std::vector<uint8_t> *c;
 	uint32_t trackbc;
+	std::vector<cell_range> *weak_ranges;
 
 	int bit(uint32_t pos) const
 	{
-		return (*c)[pos % trackbc];
+		/* Weak cells are placeholders for zero-filled decoder data. */
+		return (*c)[pos % trackbc] == C1;
 	}
 	void write_field(uint32_t &pos, uint32_t value, uint32_t bc)
 	{
@@ -126,8 +128,12 @@ struct ring {
 	}
 	void mark_weak(uint32_t pos, uint32_t bc)
 	{
+		cell_range range;
+		range.start = pos % trackbc;
+		range.size = bc;
+		weak_ranges->push_back(range);
 		for (uint32_t i = 0; i < bc; i++) {
-			(*c)[(pos + i) % trackbc] = CW;
+			(*c)[pos % trackbc] = CW;
 			if (++pos >= trackbc)
 				pos -= trackbc;
 		}
@@ -242,6 +248,8 @@ bool get_sample(stream &st)
 		}
 		st.cur++;
 		const sample &s = st.sm[st.cur];
+		/* A weak sample must not inherit raw mode from the previous mark. */
+		st.rawmode = s.mark;
 		if (s.kind == 2) {
 			st.samplebc = 8;
 			st.remsamplebc = 8;
@@ -250,7 +258,6 @@ bool get_sample(stream &st)
 		}
 		/* CAPS GetSample resets isiemType for every sample; only the mark
 		 * chunk overrides it (raw) */
-		st.rawmode = s.mark;
 		if (!s.bits) {
 			st.readend = true;
 			return false;
@@ -273,19 +280,14 @@ bool init_next(stream &st)
 {
 	if (st.readend)
 		return true;
-	if (st.allowloop && !st.streambc) {
-		st.remstreambc = st.samplebc;
-		st.remsamplebc = st.samplebc;
-		st.sampleofs = 0;
-		st.bmask = 0x80;
-		return false;
-	}
+	/* Repetitions are already represented by remstreambc and samplebc.
+	 * Repeating an exhausted fixed sample here hides later gap samples. */
 	bool wasraw = st.rawmode;
 	if (!get_sample(st))
 		return true;
 	if (st.readend)
 		return true;
-	if (st.rawmode != wasraw)
+	if (st.rawmode != wasraw || st.sm[st.cur].kind == 2)
 		return true;
 	return false;
 }
@@ -467,8 +469,12 @@ bool calc_stream(stream &st)
 			} else if (!s.count && loopfound) {
 				return false;
 			}
-			if (!s.count)
+			if (!s.count) {
 				loopfound = 1;
+				st.loopofs = (int)i;
+				loopsize = s.bits;
+				st.esloopbc = 0;
+			}
 		}
 		uint32_t rem = s.count ? s.count : s.bits;
 		uint32_t enc = (rawmode || s.kind == 1) ? rem : rem * 2;
@@ -511,7 +517,8 @@ void emit_gap_stream(ring &r, stream &st, uint32_t &pos, uint32_t size, bool enc
 }
 
 void gen_timings(const track_info &t, std::vector<uint32_t> &track,
-	uint32_t trackbc, uint32_t startbit, const std::vector<block_desc> &bd)
+	uint32_t trackbc, uint32_t startbit, const std::vector<block_desc> &bd,
+	std::vector<uint32_t> &byte_timing)
 {
 	int tb = (int)((trackbc + 7) / 8);
 	if (tb <= 0)
@@ -591,10 +598,12 @@ void gen_timings(const track_info &t, std::vector<uint32_t> &track,
 	}
 
 	uint32_t cum = 0;
+	byte_timing.resize((size_t)tb);
 	for (int b = 0; b < tb; b++) {
 		int v = bt[(size_t)b];
 		if (v < 100)
 			v = 100;
+		byte_timing[(size_t)b] = (uint32_t)v;
 		cum += (uint32_t)v;
 		v = (int)cum;
 		for (int k = 0; k < 8; k++) {
@@ -606,8 +615,9 @@ void gen_timings(const track_info &t, std::vector<uint32_t> &track,
 }
 
 
-bool gen_track_impl(track_info &t, track &out)
+bool gen_track_impl(track_info &t, track &out, const parse_options &options)
 {
+	out.density_type = t.type;
 	if (t.type == 1) {
 		/* CAPS GenerateNoiseTrack: gaps of 9 zeros MFM-rotated */
 		uint32_t sz = t.trackbits_flag ? t.trackbits_v : 100000;
@@ -662,14 +672,19 @@ bool gen_track_impl(track_info &t, track &out)
 		gapbc += bd[i].gap;
 	}
 	uint32_t dsctrackbc = databc + gapbc;
-	uint32_t trackbits = (dsctrackbc + 7) & ~7u;
+	uint32_t trackbits = options.preserve_bit_length ? dsctrackbc : (dsctrackbc + 7) & ~7u;
+	if (!trackbits)
+		return false;
 	uint32_t trackdiff = trackbits - dsctrackbc;
 	uint32_t startbit = t.startbit % trackbits;
 
 	ring r;
 	r.c = &out.cells;
 	r.trackbc = trackbits;
+	r.weak_ranges = &out.weak_ranges;
 	out.cells.assign(trackbits, C0);
+	out.start_bit = startbit;
+	out.blocks.resize(t.block_count);
 
 	uint32_t pos = startbit;
 	uint32_t encwrite = 0;
@@ -690,6 +705,14 @@ bool gen_track_impl(track_info &t, track &out)
 		}
 
 		fdbit[blk] = pos;
+		block_info &bi = out.blocks[blk];
+		bi.descriptor_data = be32(t.payload + 32 * blk);
+		bi.descriptor_gap = be32(t.payload + 32 * blk + 4);
+		bi.data_size = datasize;
+		bi.gap_size = gapsize;
+		bi.data_start = pos;
+		bi.cell_type = t.sigtype;
+		bi.encoding = bd[blk].enc;
 
 		/* block data stream */
 		stream dsi;
@@ -706,6 +729,8 @@ bool gen_track_impl(track_info &t, track &out)
 				return false;
 			}
 		uint32_t before = pos;
+		if (dsi.sm.empty() || dsi.sm.front().kind != 0)
+			fdbit[blk] = trackbits; // raw marks/weak data have no first MFM clock
 		dsi.weakhit = false;
 		emit_stream(r, dsi, pos, datasize, 0, encwrite == 0);
 		if (dsi.weakhit)
@@ -714,6 +739,7 @@ bool gen_track_impl(track_info &t, track &out)
 		uint32_t wrote = (pos - before + trackbits) % trackbits;
 		if (wrote != datasize % trackbits)
 			return false;
+		bi.gap_start = pos;
 
 		/* block gap */
 		if (!gapsize)
@@ -778,6 +804,8 @@ bool gen_track_impl(track_info &t, track &out)
 		bool se1 = g[1].esfixbc || g[1].esloopbc;
 		bool tl0 = se0 && g[0].looptype == 2;
 		bool tl1 = se1 && g[1].looptype == 2;
+		bi.before_mode = (uint32_t)g[0].looptype;
+		bi.after_mode = (uint32_t)g[1].looptype;
 		int secnt = (int)se0 + (int)se1;
 		int tlcnt = (int)tl0 + (int)tl1;
 
@@ -786,6 +814,8 @@ bool gen_track_impl(track_info &t, track &out)
 		}
 
 		if (secnt == 1) {
+			bi.gap_before = se0 ? gapsize : 0;
+			bi.gap_after = se1 ? gapsize : 0;
 			stream &st = se0 ? g[0] : g[1];
 			emit_gap_stream(r, st, pos, gapsize, false);
 			if (st.weakhit)
@@ -800,6 +830,8 @@ bool gen_track_impl(track_info &t, track &out)
 				gs0 = fix0 > gapsize ? gapsize : fix0;
 				gs1 = gapsize - gs0;
 			}
+			bi.gap_before = gs0;
+			bi.gap_after = gs1;
 			if (se0) {				emit_gap_stream(r, g[0], pos, gs0, false);
 				if (g[0].weakhit)
 					weak_emitted = true;
@@ -839,6 +871,8 @@ bool gen_track_impl(track_info &t, track &out)
 				if (tl0) gs0 += m0; else m1 += m0;
 				if (tl1) gs1 += m1; else gs0 += m1;
 			}
+			bi.gap_before = gs0;
+			bi.gap_after = gs1;
 			if (se0) {
 				emit_gap_stream(r, g[0], pos, gs0, false);
 				if (g[0].weakhit)
@@ -861,6 +895,8 @@ bool gen_track_impl(track_info &t, track &out)
 	/* MFMFixup: clear the first clock cell of each block when needed */
 	for (uint32_t blk = 0; blk < t.block_count; blk++) {
 		uint32_t fp = fdbit[blk];
+		if (fp >= trackbits)
+			continue;
 		uint32_t lb = fp ? fp - 1 : trackbits - 1;
 		if (r.bit(lb))
 			out.cells[fp] = C0;
@@ -871,16 +907,18 @@ bool gen_track_impl(track_info &t, track &out)
 	if (gsvalid) {
 		uint32_t ovl = gspos % trackbits;
 		out.overlap = (int)(ovl >> 3);
+		out.overlap_bit = (int)ovl;
 		/* UpdateOverlap: flip 3 bits at the overlap position */
-		for (int i = 0; i < 3; i++)
-			out.cells[(ovl + i) % trackbits] ^= 1;
+		if (options.update_overlap)
+			for (int i = 0; i < 3; i++)
+				out.cells[(ovl + i) % trackbits] ^= 1;
 	}
 
 	/* timing */
 	out.timing.assign(trackbits, 2000);
 	bool variant = false;
 	if (t.type != 2) {
-		gen_timings(t, out.timing, trackbits, startbit, bd);
+		gen_timings(t, out.timing, trackbits, startbit, bd, out.byte_timing);
 		for (uint32_t v : out.timing)
 			if (v != 2000) { variant = true; break; }
 	}
@@ -894,6 +932,19 @@ bool gen_track_impl(track_info &t, track &out)
 }
 
 } /* anonymous namespace */
+
+bool track_cells(const image &img, int track, std::vector<uint8_t> &cells,
+	int &cylinders, int &heads, int &overlap)
+{
+	auto it = img.tracks.find(track);
+	if (it == img.tracks.end())
+		return false;
+	cells = it->second.cells;
+	cylinders = img.max_cyl - img.min_cyl + 1;
+	heads = img.max_head - img.min_head + 1;
+	overlap = it->second.overlap;
+	return true;
+}
 
 bool parse_info_copy(const uint8_t *p, uint32_t &min_cyl, uint32_t &max_cyl,
 	uint32_t &min_head, uint32_t &max_head)
@@ -1020,6 +1071,12 @@ bool scan_all(const uint8_t *data, size_t size, uint32_t min_cyl, uint32_t max_c
 
 bool parse(const uint8_t *data, size_t size, image &out)
 {
+	return parse(data, size, out, parse_options());
+}
+
+bool parse(const uint8_t *data, size_t size, image &out,
+	const parse_options &options)
+{
 	if (size < 12 || memcmp(data, "CAPS", 4) != 0)
 		return false;
 
@@ -1064,7 +1121,7 @@ bool parse(const uint8_t *data, size_t size, image &out)
 		if (!t.info_set)
 			continue;
 		track tr;
-		if (!gen_track_impl(t, tr))
+		if (!gen_track_impl(t, tr, options))
 			return false;
 		out.tracks[(int)(t.cylinder * 2 + t.head)] = std::move(tr);
 	}

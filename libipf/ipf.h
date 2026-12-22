@@ -83,6 +83,19 @@ int ipf_load_revolution(int drive, int track, uint16_t *mfmbuf,
 int ipf_save_track(int drive, int track, const uint16_t *mfmbuf,
 	const uint16_t *timing, int tracklen);
 
+/* Raw bit-cell access for external analysis tools (undisk ipf2adf, ...).
+ * cells[] receives one byte per MFM cell: 0 or 1, 2 = weak/flaky.
+ * *cylinders and *heads receive the disk geometry; *overlap the read
+ * splice position (-1 when unknown).  Returns 0 on success. */
+struct ipf_cells {
+	uint8_t *cells;
+	size_t cell_count;
+	int cylinders;
+	int heads;
+	int overlap;
+};
+int ipf_track_cells(int drive, int track, struct ipf_cells *out);
+
 /* Returns non-zero once ipf_init() has completed. */
 int ipf_caps_init_done(void);
 

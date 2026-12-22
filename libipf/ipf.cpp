@@ -540,6 +540,28 @@ int ipf_save_track(int drive, int track, const uint16_t *mfmbuf,
 		tim.empty() ? nullptr : tim.data(), (int)tim.size());
 }
 
+int ipf_track_cells(int drive, int track, struct ipf_cells *out)
+{
+	if (!out || drive < 0 || drive >= IPF_MAX_DRIVES)
+		return -1;
+	drive_state &d = drives[drive];
+	if (!d.own_ok || !d.own)
+		return -1;
+	std::vector<uint8_t> cells;
+	int cylinders = 0, heads = 0, overlap = -1;
+	if (!ipf_own::track_cells(*d.own, track, cells, cylinders, heads, overlap))
+		return -1;
+	out->cells = (uint8_t *)malloc(cells.size() ? cells.size() : 1);
+	if (!out->cells)
+		return -1;
+	memcpy(out->cells, cells.data(), cells.size());
+	out->cell_count = cells.size();
+	out->cylinders = cylinders;
+	out->heads = heads;
+	out->overlap = overlap;
+	return 0;
+}
+
 int ipf_caps_init_done(void)
 {
 	return lib_initialized;
