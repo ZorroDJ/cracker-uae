@@ -840,6 +840,11 @@ void cia_parallelack(void)
 	CIA_sync_interrupt(0, ICR_FLAG);
 }
 
+int cia_parallelack_pending(void)
+{
+	return (cia[0].icr1 & ICR_FLAG) != 0;
+}
+
 static bool checkalarm(uae_u32 tod, uae_u32 alarm, bool inc)
 {
 	if (tod == alarm)

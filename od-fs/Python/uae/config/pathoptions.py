@@ -42,6 +42,7 @@ _VALUE_KEYS = frozenset(
         "filesys_inject_icons_project",
         "filesys_inject_icons_tool",
         "serial_port",
+        "parallel_port",
         "config_all_path",
         "config_hardware_path",
         "config_host_path",
@@ -178,7 +179,7 @@ def with_slashes(options: list[Option]) -> list[Option]:
 _NOT_RELATIVE = re.compile(r"[$~%:/\\]|[A-Za-z][A-Za-z0-9+.-]*:")
 
 # Path options whose values are not rebased: the serial port is mostly a device (COM1, tcp:).
-_NOT_REBASED = frozenset({"serial_port"})
+_NOT_REBASED = frozenset({"serial_port", "parallel_port"})
 
 _CDIMAGE_PATTERN = re.compile(r"cdimage\d+")
 

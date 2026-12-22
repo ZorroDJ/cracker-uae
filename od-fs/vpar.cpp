@@ -36,17 +36,23 @@
  *     0x01 0 = BUSY line set
  *     0x02 1 = POUT line set
  *     0x04 2 = SELECT line set
- *     0x08 3 = STROBE was triggered
+ *     0x08 3 = STROBE was triggered (port B read or write)
  *     0x10 4 = is an reply to a read request (otherwise emu change)
- *     0x20 5 = n/a
+ *     0x20 5 = VPAR_READ: the STROBE was caused by a port B READ
  *     0x40 6 = emulator is starting (first msg of session)
  *     0x80 7 = emulator is shutting down (last msg of session)
+ *
+ * A port B READ also pulses the Amiga /DRDY (PC) line: the 8520 CIA
+ * generates PC on the third cycle after any port B access, read or write.
+ * Centronics-TCP uses that pulse to acknowledge consumption of a byte sent
+ * by the device, so VPAR_READ lets the device emulator advance its TX stream.
  *
  * Note: sending a 00,00 pair returns the current state pair.
  */
 
 #define VPAR_STROBE     0x08
 #define VPAR_REPLY      0x10
+#define VPAR_READ       0x20
 #define VPAR_INIT       0x40
 #define VPAR_EXIT       0x80
 
@@ -65,7 +71,7 @@ static uae_sem_t vpar_sem;
 static char buf[80];
 static char buf2[32];
 
-static int ack_flag;
+static volatile int ack_pending;
 static uint64_t ts_req;
 
 static const char *decode_ctl(uae_u8 ctl, const char *txt)
@@ -96,6 +102,10 @@ static const char *decode_ctl(uae_u8 ctl, const char *txt)
     if (txt != NULL) {
         int ack = (ctl & 8) == 8;
         if (ack) {
+            if (ctl & VPAR_READ) {
+                strcpy(ptr, "READ ");
+                ptr += 5;
+            }
             strcpy(ptr, txt);
             ptr += strlen(txt);
         }
@@ -293,14 +303,27 @@ static void vpar_exit(void)
 
 void vpar_update(void)
 {
-    // report
-    if (ack_flag) {
-        if (vpar_debug) {
-            uae_u64 delta = get_ts_uint64() - ts_req;
-            printf("%s th: ACK done. delta=%llu\n",get_ts(), delta);
+    // Deliver at most one pending ACK per scanline/update.  Consecutive
+    // /ACK triggers (for example the last host-write byte and the first
+    // response byte of a Centronics-TCP exchange) must not collapse into a
+    // single FLG interrupt.  The queue is guarded by vpar_sem because the
+    // emulation and vpar reader threads update it concurrently (a lost
+    // increment would stall the Amiga forever waiting for /ACK).
+    if (ack_pending > 0) {
+        int deliver = 0;
+        uae_sem_wait(&vpar_sem);
+        if (ack_pending > 0 && !cia_parallelack_pending()) {
+            if (vpar_debug) {
+                uae_u64 delta = get_ts_uint64() - ts_req;
+                printf("%s th: ACK done. delta=%llu pending=%d\n",get_ts(), delta, ack_pending);
+            }
+            ack_pending--;
+            deliver = 1;
         }
-        ack_flag = 0;
-        cia_parallelack();
+        uae_sem_post(&vpar_sem);
+        if (deliver) {
+            cia_parallelack();
+        }
     }
 }
 
@@ -316,16 +339,18 @@ static void vpar_thread(void *)
         if (res == 0) {
             uae_sem_wait(&vpar_sem);
             int do_ack = vpar_read_state(data);
-            /* ack value -> force write */
+            /* ack value -> force write (keeps the ack bit in the reply as before) */
             vpar_write_state(VPAR_REPLY);
+            if (do_ack) {
+                pctl &= ~8; // clear ack
+                ack_pending++;
+            }
             uae_sem_post(&vpar_sem);
             if (do_ack) {
                 if (vpar_debug) {
                     ts_req = get_ts_uint64();
                     printf("%s th: ACK req\n",get_ts());
                 }
-                ack_flag = 1;
-                pctl &= ~8; // clear ack
             }
         }
     }
@@ -458,6 +483,11 @@ int vpar_direct_read_data(uae_u8 *v)
 {
     uae_sem_wait(&vpar_sem);
     *v = pdat;
+    /* Reading CIAA PRB is a port B access: the 8520 pulses PC (/DRDY) on
+       the third cycle.  Report it to the device emulator as a READ-strobe
+       so it can advance its TX stream (Centronics-TCP uses the read as the
+       host-side acknowledgement of a received byte). */
+    vpar_write_state(VPAR_STROBE | VPAR_READ);
     uae_sem_post(&vpar_sem);
 
 #ifdef DEBUG_PAR

@@ -19,6 +19,7 @@ extern void CIAA_tod_handler(int);
 extern void CIAB_tod_handler(int);
 
 extern void cia_parallelack (void);
+extern int cia_parallelack_pending(void);
 extern void cia_diskindex (void);
 extern void cia_adjust_eclock_phase(int);
 extern void cia_set_eclockphase(void);

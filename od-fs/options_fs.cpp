@@ -17,6 +17,9 @@ void target_save_options (struct zfile *f, struct uae_prefs *p) {
     // As WinUAE's win32.serial_port: a host serial device or tcp:...; older configurations name MIDI
     // devices here, midi:<output>[,<input>] (od-fs/midi.cpp).
     cfgfile_target_dwrite_str_escape(f, _T("serial_port"), p->sername[0] ? p->sername : _T("none"));
+    // Parallel port: none, tcp:... printer, or raw:<path> for the vpar virtual
+    // parallel port (see od-fs/vpar.cpp).
+    cfgfile_target_dwrite_str_escape(f, _T("parallel_port"), p->prtname[0] ? p->prtname : _T("none"));
 }
 
 static const TCHAR *obsolete[] = {
@@ -52,12 +55,20 @@ static int target_parse_option_host(uae_prefs *p, const TCHAR *option, const TCH
 		return 1;
 	}
 
+	if (cfgfile_string_escape(option, value, _T("parallel_port"), p->prtname, sizeof p->prtname / sizeof(TCHAR))) {
+		if (!_tcsicmp(p->prtname, _T("none"))) {
+			p->prtname[0] = 0;
+		}
+		return 1;
+	}
+
 	return 0;
 }
 
 // WinUAE's options (win32.<option>) that FS-UAE has, with the same meaning.
 static const TCHAR *compat_options[] = {
 	_T("midiout_device_name"), _T("midiin_device_name"), _T("midirouter"), _T("serial_port"),
+	_T("parallel_port"),
 	nullptr
 };
 
