@@ -59,6 +59,11 @@
 
 #ifdef FSUAE
 #include "uae/fs.h"
+#ifdef WITH_PPC
+#include "uae/ppc.h"
+#endif
+// The nominal line count paired with current_linear_vpos_temp.
+static int current_linear_vpos_nom_temp;
 #endif
 
 #define VPOSW_DISABLED 0
@@ -248,6 +253,7 @@ static int current_linear_vblank_lines;
 static int current_linear_vpos_vb_start, current_linear_vpos_vb_end, current_linear_vpos_vb_vsync;
 static int current_linear_vpos_temp, current_linear_hpos_temp;
 static int current_linear_temp_change;
+static int hb_change_detect;
 static int linear_vpos_values_changed;
 static bool display_redraw;
 static int display_hstart_cyclewait_start, display_hstart_cyclewait_cnt, display_hstart_cyclewait_end;
@@ -1997,15 +2003,49 @@ static void init_beamcon0(void)
 	maxvpos_display = vsync_lines;
 	int hsync_ccks2 = custom_fastmode ? maxhpos_short : hsync_ccks;
 
-	int hbs = -1, hbe = -1, hblen = 0, total = 0;
+	if (hb_change_detect >= 0) {
+		hb_change_detect = 5;
+	} else {
+		hb_change_detect = 0;
+	}
+
+	int hbs = -1, hbe = -1, hblen = 0;
+	display_hstart_cyclewait_start = 0;
+	display_hstart_cyclewait_end = 0;
+	int ht = hsync_ccks2 * 2;
 	if (currprefs.cs_hvcsync < HVSYNC_SYNCPOS && currprefs.gfx_overscanmode < OVERSCANMODE_EXTREME) {
+		int total = 0, len = 0;
 		// get hblank start and end (relative to HSYNC start)
-		denise_get_hboffsets(&hbs, &hbe, &hblen, &total);
+		denise_get_hboffsets(&hbs, &hbe, &len, &total);
+		denise_get_hbstate(true);
 		// convert to lores pixels
-		hblen /= 4;
 		hbs /= 4;
 		hbe /= 4;
-		total /= 4;
+		if (current_agnus_hslen_cck > 0) {
+			// limit horizontal blanking positioning to sane range.
+			int hbemin = current_agnus_hslen_cck * 2;
+			int hbemax = ht * 25 / 100;
+			int hbsmin = ht * 6 / 100;
+
+			if (hbemin < ht * 3 / 100) {
+				hbemin = ht * 3 / 100;
+			}
+			if (hbe > hbemax) {
+				hbe = hbemax;
+			}
+			if (hbe < hbemin) {
+				hbe = hbemin;
+			}
+			if (hbs < -hbsmin) {
+				hbs = -hbsmin;
+			}
+			if (hbs > 0) {
+				hbs = 0;
+			}
+		}
+	} else {
+		hbs = -(ht * 1 / 100);
+		hbe = current_agnus_hslen_cck * 2 + ht * 3 / 100;
 	}
 	int hsylen = current_agnus_hslen_cck;
 	hsylen *= 2;
@@ -2013,12 +2053,10 @@ static void init_beamcon0(void)
 	if (hbe < hsylen) {
 		hbe = hsylen;
 	}
-	if (hblen < 0) {
-		hblen = 0;
-	}
+	hblen = hbe - hbs;
+	maxhpos_display = ht - hblen;
 	display_hstart_cyclewait_start = hbe / 2;
 	display_hstart_cyclewait_end = -hbs / 2;
-	maxhpos_display = hsync_ccks2 * 2 - hblen;
 
 	if (currprefs.gfx_overscanmode < OVERSCANMODE_BROADCAST) {
 		// one pixel row missing from right border if OCS
@@ -2032,7 +2070,7 @@ static void init_beamcon0(void)
 			maxvpos_display--;
 		}
 	} else if (currprefs.gfx_overscanmode >= OVERSCANMODE_ULTRA) {
-		maxhpos_display = hsync_ccks2 * 2;
+		maxhpos_display = ht;
 		display_hstart_cyclewait_start = 0;
 		display_hstart_cyclewait_end = 0;
 	}
@@ -2154,7 +2192,10 @@ static void init_hz_reset(void)
 	linear_hpos_prev[2] = linear_hpos;
 	current_linear_vpos = linear_vpos;
 	current_linear_hpos = linear_hpos;
-	current_linear_vpos_nom = current_linear_vpos;
+	current_linear_vpos_nom = current_linear_vpos - lof_store;
+#ifdef FSUAE
+	current_linear_vpos_nom_temp = current_linear_vpos_nom;
+#endif
 	current_linear_hpos_short = linear_hpos;
 	current_linear_hpos_temp = current_linear_hpos;
 	current_linear_vpos_temp = current_linear_vpos;
@@ -5099,6 +5140,15 @@ static void vsync_check_vsyncmode(void)
 							current_linear_hpos_temp = linear_hpos_prev[0] > linear_hpos_prev[1] ? linear_hpos_prev[1] : linear_hpos_prev[0];
 						}
 						current_linear_vpos_temp = vp;
+#ifdef FSUAE
+						// Capture the nominal count alongside the measurement. By the time it
+						// is applied, the long-field bit may have flipped.
+						if (linear_vpos_prev[0] == linear_vpos_prev[2] && abs(linear_vpos_prev[0] - linear_vpos_prev[1]) == 1) {
+							current_linear_vpos_nom_temp = linear_vpos_prev[0] < linear_vpos_prev[1] ? linear_vpos_prev[0] : linear_vpos_prev[1];
+						} else {
+							current_linear_vpos_nom_temp = vp - lof_store;
+						}
+#endif
 						current_linear_temp_change = 3;
 					}
 				}
@@ -5118,8 +5168,13 @@ static void vsync_check_vsyncmode(void)
 		}
 	}
 
-	if (!current_linear_temp_change && denise_get_hbstate(false) && currprefs.cs_hvcsync < HVSYNC_SYNCPOS) {
-		current_linear_temp_change = 3;
+	// Detect horizontal blanking changes for few frames after mode change.
+	if (hb_change_detect > 0) {
+		hb_change_detect--;
+		if (!current_linear_temp_change && denise_get_hbstate(false) && currprefs.cs_hvcsync < HVSYNC_SYNCPOS) {
+			current_linear_temp_change = 3;
+			hb_change_detect = -1;
+		}
 	}
 
 	bool framesync = false;
@@ -5151,7 +5206,11 @@ static void vsync_check_vsyncmode(void)
 				current_linear_vpos_vb_start = linear_vpos_vblank_start;
 				current_linear_vpos_vb_vsync = linear_vpos_vblank_vsync;
 				current_linear_hpos_short = current_linear_hpos;
+#ifdef FSUAE
+				current_linear_vpos_nom = current_linear_vpos_nom_temp;
+#else
 				current_linear_vpos_nom = current_linear_vpos - lof_store;
+#endif
 				linear_vpos_values_changed = 0;
 				init_beamcon0();
 				framesync = true;
@@ -6495,6 +6554,12 @@ static void linesync_fsuae(void)
 	render_slices_fsuae();
 	if (vpos == 0 || currprefs.turbo_emulation) {
 		// Line 0 starts after the frame's end (and its end wait), before the next frame starts.
+#ifdef WITH_PPC
+		// No wait here: let a PPC that waits for the PPC lock in, as the lines' waits do (below).
+		if (ppc_state) {
+			uae_ppc_execute_check();
+		}
+#endif
 		return;
 	}
 	int lines = maxvpos + lof_store;
@@ -6505,7 +6570,21 @@ static void linesync_fsuae(void)
 			is_syncline = UAE_FS_SYNCLINE_EXTRA_CPU;
 		}
 	} else {
+#ifdef WITH_PPC
+		// The PPC's I/O (chipset and other memory that is not thread-safe) takes the PPC lock,
+		// which this thread holds while it emulates. WinUAE's waits release it (cpu_sleep_millis,
+		// the is_syncline waits); this wait replaces them, so it releases it too.
+		int ppc = ppc_state;
+		if (ppc) {
+			uae_ppc_release_for_wait();
+		}
+#endif
 		uae_fs_wait_for_line(vpos, lines);
+#ifdef WITH_PPC
+		if (ppc) {
+			uae_ppc_spinlock_get();
+		}
+#endif
 	}
 }
 #endif
@@ -7910,9 +7989,9 @@ static int REGPARAM2 custom_wput_1(uaecptr addr, uae_u32 value, int noget)
 			int reg = addr & 0x1fe;
 			uae_u32 v = value;
 			if (aga_mode) {
-				custom_wput_dma64(reg, NULL, v, c);
+				custom_wput_dma64(reg, 0, v, c);
 			} else {
-				write_drga(reg, NULL, v);
+				write_drga(reg, 0, v);
 			}
 		}
 	}
@@ -9060,7 +9139,7 @@ void check_prefs_changed_custom(void)
 
 #ifdef FSUAE
 	// Parsing chipset_compatible sets the cs_ options below too (built_in_chipset_prefs), so the
-	// session's chipset_compatible follows them (the F12 window shows it).
+	// session's chipset_compatible follows them (the live configuration's window shows it).
 	currprefs.cs_compatible = changed_prefs.cs_compatible;
 #endif
 	currprefs.cs_ciaatod = changed_prefs.cs_ciaatod;
@@ -10844,8 +10923,8 @@ static bool draw_line_fast(int ldv, uaecptr bplptp[8], bool addbpl)
 	}
 	int planes = GET_PLANES(l->bplcon0);
 	int bc1mask = aga_mode ? 0xffff : 0x00ff;
-	// no odd/even scroll if not DPF
-	if (!(l->bplcon0 & 0x400) && ((l->bplcon1 & bc1mask) & 0x0f0f) != (((l->bplcon1 & bc1mask) >> 4) & 0x0f0f)) {
+	// no odd/even scroll if not DPF or ECS Denise superhires.
+	if ((!(l->bplcon0 & 0x400) || (ecs_denise_only && (l->bplcon0 & 0x40))) && ((l->bplcon1 & bc1mask) & 0x0f0f) != (((l->bplcon1 & bc1mask) >> 4) & 0x0f0f)) {
 		return false;
 	}
 	int colors = getcolorcount(planes);
@@ -12194,15 +12273,18 @@ static void check_hsyncs(void)
 	}
 }
 
+// Wide DMA increments do not carry out of the low address bits.
 static void addmodfm(uae_u32 *addr, int add, int mod, int fm)
 {
 	uae_u32 pt = *addr;
 	if (fm == 1 || fm == 2) {
-		uae_u32 t = (pt & ~3) + add + mod;
-		pt = (t & ~3) | (t & 3);
+		uae_u32 t1 = (pt & ~3) + (add & ~3) + (mod & ~3);
+		uae_u32 t2 = (pt + add + mod) & 3;
+		pt = t1 | t2;
 	} else if (fm == 3) {
-		uae_u32 t = (pt & ~7) + add + mod;
-		pt = (t & ~7) | (t & 7);
+		uae_u32 t1 = (pt & ~7) + (add & ~7) + (mod & ~7);
+		uae_u32 t2 = (pt + add + mod) & 7;
+		pt = t1 | t2;
 	} else {
 		pt += add + mod;
 	}

@@ -45,6 +45,7 @@
 #include "ar.h"
 #include "gui.h"
 #include "disk.h"
+#include "gayle.h"
 #include "sounddep/sound.h"
 #include "savestate.h"
 #ifdef ARCADIA
@@ -5066,6 +5067,12 @@ static bool inputdevice_handle_inputcode2(int monid, int code, int state, const 
 		changed_prefs.cdslots[0].name[0] = 0;
 		changed_prefs.cdslots[0].inuse = false;
 		break;
+	case AKS_PCMCIA_INSERT:
+		gayle_pcmcia_hotplug(2);
+		break;
+	case AKS_PCMCIA_EJECT:
+		gayle_pcmcia_hotplug(1);
+		break;
 	case AKS_IRQ7:
 		IRQ_forced(7, -1);
 		break;
@@ -8588,20 +8595,15 @@ int inputdevice_iskeymapped (int keyboard, int scancode)
 int inputdevice_synccapslock (int oldcaps, int *capstable)
 {
 	struct uae_input_device *na = &keyboards[0];
-	int j, i;
 	
 	if (!keyboards)
 		return -1;
-	for (j = 0; na->extra[j]; j++) {
+	for (int j = 0; na->extra[j]; j++) {
 		if (na->extra[j] == INPUTEVENT_KEY_CAPS_LOCK) {
-			for (i = 0; capstable[i]; i += 2) {
-				if (na->extra[j] == capstable[i]) {
-					if (oldcaps != capstable[i + 1]) {
-						oldcaps = capstable[i + 1];
-						inputdevice_translatekeycode (0, capstable[i], oldcaps ? -1 : 0, false);
-					}
-					return i;
-				}
+			if (oldcaps != capstable[1]) {
+				oldcaps = capstable[1];
+				inputdevice_translatekeycode(0, capstable[0], -1, false);
+				return oldcaps;
 			}
 		}
 	}

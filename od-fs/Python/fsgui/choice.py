@@ -7,8 +7,9 @@ from fsapp.surfaceapi.v1 import Navigation, NavigationEvent, Role
 from .borderlesswindow import BorderlessWindow
 from .font import Font
 from .item import Item
+from .scrollarea import THUMB_MARGIN, THUMB_MIN_HEIGHT, THUMB_WIDTH
 from .signal import Signal
-from .theme import FlatStyle, MenuStyle
+from .theme import BoxShadow, FlatStyle, MenuStyle
 from .types import Position, Size
 from .widget import Widget
 from .window import Window
@@ -44,6 +45,7 @@ class Choice(Widget):
         self.items: list[Item] = []
         self._menu: ChoiceMenu | None = None
         self.set_items(items)
+        self.enable_hover_state()
 
         # FIXME: Why incorrect place?
         # Button("Heisann").move((0, 0))
@@ -185,7 +187,16 @@ class Choice(Widget):
     def _paint_flat(self, style: FlatStyle) -> None:
         dc = self.create_dc()
         theme = self.theme
-        theme.paint_flat_box(dc, self.size, style, enabled=self.enabled)
+        # Pressed while its menu is open.
+        pressed = self._menu is not None and not self._menu.is_destroyed()
+        theme.paint_flat_box(
+            dc,
+            self.size,
+            style,
+            enabled=self.enabled,
+            pressed=pressed,
+            hover=self.is_mouse_hovering(),
+        )
         colour = theme.flat_text_colour(style, self.enabled)
         button_x = self.width - style.button_width
         theme.paint_chevron(dc, (button_x, 0), (style.button_width, self.height), colour)
@@ -202,6 +213,8 @@ class Choice(Widget):
 
         dropdown = ChoiceMenu(self.get_window(), self.items, self.index, on_chosen)
         self._menu = dropdown
+        dropdown.on_destroy(self.refresh)
+        self.refresh()
         dropdown.set_width(self.width)
         open_menu_at(dropdown, self)
         self.transfer_mouse_tracking(dropdown)
@@ -215,20 +228,38 @@ class Choice(Widget):
 
 
 def open_menu_at(menu: "ChoiceMenu", widget: Widget, *, above_gap: float | None = None) -> None:
-    """Shows the menu below the widget, or above it where there is no room below, their outlines
-    overlapping. With above_gap, above it with that gap between them. A styled menu's box is placed
-    so, its shadow around it."""
+    """Shows the menu below the widget, their outlines overlapping. A menu that scrolls shows fewer
+    items where the room below ends, and goes above the widget when the room below has fewer than
+    MIN_VISIBLE_ITEMS and there is more room above; another menu goes above where it does not fit
+    below. With above_gap, above it with that gap between them."""
     x, y = widget.get_absolute_position()
-    top, _, bottom, left = menu.shadow_margins
-    box_height = menu.height - top - bottom
     if above_gap is not None:
-        box_y = y - above_gap - box_height
+        menu_y = y - above_gap - menu.height
     else:
-        box_y = y + widget.height - 1
-        if box_y + box_height > get_client_size()[1]:
-            box_y = y - box_height + 1
-    menu.move((x - left, box_y - top))
+        menu_y = y + widget.height - 1
+        room_below = get_client_size()[1] - menu_y
+        room_above = y + 1
+        if menu.height > room_below:
+            if not menu.scrolls:
+                menu_y = y - menu.height + 1
+            elif menu.items_fitting(room_below) < MIN_VISIBLE_ITEMS and room_above > room_below:
+                menu.fit_height(room_above)
+                menu_y = y - menu.height + 1
+            else:
+                menu.fit_height(room_below)
+    menu.move((x, menu_y))
     menu.show()
+
+
+# A choice's menu shows at most this many items at once, and scrolls the others into view.
+MAX_VISIBLE_ITEMS = 12
+# A menu goes above its choice when fewer than this many items fit below it.
+MIN_VISIBLE_ITEMS = 4
+# Items a notch of the wheel scrolls.
+WHEEL_ITEMS = 3
+# The scroll bar: the width that takes presses at the menu's right edge (inside the padding), and
+# its thumb, as a scroll area's.
+SCROLL_BAR_WIDTH = 12
 
 
 class ChoiceMenu(BorderlessWindow):
@@ -236,9 +267,14 @@ class ChoiceMenu(BorderlessWindow):
     it is open and tells it of a press outside it (OutsideClick), which closes it. An item chosen
     closes the menu, then on_chosen is called with its index.
 
-    With a style (MenuStyle), the menu has that look, and its window is translucent and larger than
-    its box by the shadow's margins (shadow_margins); a press on the shadow is a press on the menu,
-    which closes it on release."""
+    Without a style, it shows at most MAX_VISIBLE_ITEMS items (fewer where open_menu_at fits it to
+    the room it has), and scrolls the others into view: by the wheel, by its scroll bar at the right
+    edge (dragged, or pressed above or below the thumb for a page), and by navigation, which keeps
+    the highlighted item in view. It opens with the chosen item in view.
+
+    With a style (MenuStyle), the menu has that look, shows every item, and casts the style's
+    shadow (drawn by fsapp around the window, which is the menu's box); a press on the shadow is
+    outside the menu."""
 
     def __init__(
         self,
@@ -261,34 +297,28 @@ class ChoiceMenu(BorderlessWindow):
         self._on_chosen: Callable[[int], None] | None = on_chosen
         self._temp_index = self.index
 
-        # self.style.background_color = Colour.RED
-
-        # FIXME: Free surfaces and textures
-
         self._menu_style = style
-        # How far the window reaches beyond the menu's box (top, right, bottom, left).
-        self.shadow_margins: tuple[float, float, float, float] = (0, 0, 0, 0)
         if style is None:
             self.item_height = self.theme.item_height
-            # FIXME: Could use padding
-            # self.border_width = 1
             self.padding = (1, 1, 1, 1)
         else:
             self.item_height = style.item_height
-            if style.shadow is not None:
-                self.shadow_margins = style.shadow.margins()
-                self.get_surface().set_translucent(True)
             inset = 1 + style.padding
-            top, right, bottom, left = self.shadow_margins
-            self.padding = (top + inset, right + inset, bottom + inset, left + inset)
+            self.padding = (inset, inset, inset, inset)
+        # Whether the menu shows fewer items than it has, scrolled (a styled menu shows them all).
+        self.scrolls = style is None
+        # The first item shown, and how many are shown.
+        self._first = 0
+        self._count = min(len(self.items), MAX_VISIBLE_ITEMS) if self.scrolls else len(self.items)
+        # The wheel's turn not yet scrolled (a fraction of an item).
+        self._wheel_rest = 0.0
+        # While the scroll bar's thumb is dragged: where it was pressed, from the thumb's top.
+        self._thumb_grab: float | None = None
 
-        # FIXME: Maybe set width based on largest item
-        # width = 320 + self.padding[1] + self.padding[3]
         width = 1
-        height = self.item_height * len(self.items) + self.padding[0] + self.padding[2]
-        self.resize((width, height))
+        self.resize((width, self._height_for(self._count)))
+        self._scroll_into_view(self.index, centre=True)
 
-        # ...?
         self.enable_mouse_motion_events()
 
         # Do not close on release the first time unless having hovered over an
@@ -296,23 +326,97 @@ class ChoiceMenu(BorderlessWindow):
         # opened in (on mouse press).
         self._close_on_release = False
 
+    def _height_for(self, count: int) -> float:
+        return self.item_height * count + self.padding[0] + self.padding[2]
+
+    def items_fitting(self, height: float) -> int:
+        """How many items a menu of this height shows (at most all of them)."""
+        room = height - self.padding[0] - self.padding[2]
+        return max(min(int(room // self.item_height), len(self.items)), 1)
+
+    def fit_height(self, height: float) -> None:
+        """Shows as many items as fit in the height (at most MAX_VISIBLE_ITEMS, at least one), the
+        chosen item in view. A styled menu does not scroll, and keeps its height."""
+        if not self.scrolls:
+            return
+        self._count = min(self.items_fitting(height), MAX_VISIBLE_ITEMS)
+        self.resize((self.width, self._height_for(self._count)))
+        self._scroll_into_view(self.index, centre=True)
+
+    def visible_items(self) -> tuple[int, int]:
+        """The first item shown, and how many are shown."""
+        return self._first, self._count
+
+    def has_scroll_bar(self) -> bool:
+        return self._count < len(self.items)
+
+    def _max_first(self) -> int:
+        return len(self.items) - self._count
+
+    def _scroll_to(self, first: int) -> None:
+        first = min(max(first, 0), self._max_first())
+        if first != self._first:
+            self._first = first
+            self.refresh()
+
+    def _scroll_into_view(self, index: int, *, centre: bool = False) -> None:
+        if centre and not self._first <= index < self._first + self._count:
+            self._scroll_to(index - (self._count - 1) // 2)
+        elif index < self._first:
+            self._scroll_to(index)
+        elif index >= self._first + self._count:
+            self._scroll_to(index - self._count + 1)
+
+    def _in_scroll_bar(self, x: float) -> bool:
+        return self.has_scroll_bar() and x >= self.width - self.padding[1] - SCROLL_BAR_WIDTH
+
+    def _thumb(self) -> tuple[float, float]:
+        """The scroll bar's thumb: its top and height, as a scroll area's."""
+        track = self.height - 2 * THUMB_MARGIN
+        height = max(track * self._count / len(self.items), THUMB_MIN_HEIGHT)
+        max_first = self._max_first()
+        top = THUMB_MARGIN + (track - height) * (self._first / max_first if max_first else 0)
+        return top, height
+
     def get_index_at_position(self, position: Position) -> int | None:
         x, y = position
-        if x < self.padding[3] or x >= self.width - self.padding[1]:
+        if x < self.padding[3] or x >= self.width - self.padding[1] or self._in_scroll_bar(x):
             return None
         if y < self.padding[0] or y >= self.height - self.padding[2]:
             return None
-        return int(
-            ((y - self.padding[0]) / (self.height - self.padding[0] - self.padding[2]))
-            * len(self.items)
-        )
+        row = int((y - self.padding[0]) // self.item_height)
+        return self._first + min(row, self._count - 1)
+
+    def on_wheel(self, dx: float, dy: float) -> bool:
+        if not self.has_scroll_bar():
+            return False
+        self._wheel_rest -= dy * WHEEL_ITEMS
+        steps = int(self._wheel_rest)
+        self._wheel_rest -= steps
+        self._scroll_to(self._first + steps)
+        return True
 
     def on_left_press(self) -> None:
         # A press on the open menu itself (not the one that opened it, handed over by the choice).
+        x, y = self.get_mouse_position()
+        if self._in_scroll_bar(x):
+            top, height = self._thumb()
+            if top <= y < top + height:
+                self._thumb_grab = y - top
+            else:
+                page = self._count if y >= top else -self._count
+                self._scroll_to(self._first + page)
+            return
         self._close_on_release = True
 
     def on_left_release(self) -> None:
-        index = self.get_index_at_position(self.get_mouse_position())
+        if self._thumb_grab is not None:
+            self._thumb_grab = None
+            return
+        x, y = self.get_mouse_position()
+        if self._in_scroll_bar(x):
+            return
+        index = self.get_index_at_position((x, y))
         if index is not None:
             if self.items[index].enabled:
                 self._choose(index)
@@ -320,6 +424,9 @@ class ChoiceMenu(BorderlessWindow):
             self.close()
 
     def on_mouse_motion(self):
+        if self._thumb_grab is not None:
+            self._drag_thumb(self.get_mouse_position()[1])
+            return
         index = self.get_index_at_position(self.get_mouse_position())
         if index is not None:
             self._close_on_release = True
@@ -327,15 +434,31 @@ class ChoiceMenu(BorderlessWindow):
                 if self.items[index].enabled:
                     self.set_temp_index(index)
 
+    def _drag_thumb(self, y: float) -> None:
+        assert self._thumb_grab is not None
+        _, height = self._thumb()
+        room = self.height - 2 * THUMB_MARGIN - height
+        fraction = (y - self._thumb_grab - THUMB_MARGIN) / room if room > 0 else 0
+        self._scroll_to(round(min(max(fraction, 0), 1) * self._max_first()))
+
     def on_outside_click(self) -> None:
         self.close()
 
     def on_navigation(self, event: NavigationEvent) -> None:
+        page = max(self._count - 1, 1)
         match event.value:
             case Navigation.UP:
                 self._move_temp_index(-1)
             case Navigation.DOWN:
                 self._move_temp_index(1)
+            case Navigation.PAGE_BACK:
+                self._highlight_from(self._temp_index - page, 1)
+            case Navigation.PAGE_FORWARD:
+                self._highlight_from(self._temp_index + page, -1)
+            case Navigation.FIRST:
+                self._highlight_from(0, 1)
+            case Navigation.LAST:
+                self._highlight_from(len(self.items) - 1, -1)
             case Navigation.ACCEPT:
                 if self.items[self._temp_index].enabled:
                     self._choose(self._temp_index)
@@ -364,24 +487,41 @@ class ChoiceMenu(BorderlessWindow):
                 return
             index += step
 
+    def _highlight_from(self, index: int, step: int) -> None:
+        """Highlights the enabled item nearest the index (kept within the items) in the direction
+        of step (1 down, -1 up), else the nearest the other way."""
+        index = min(max(index, 0), len(self.items) - 1)
+        for direction in (step, -step):
+            i = index
+            while 0 <= i < len(self.items):
+                if self.items[i].enabled:
+                    self.set_temp_index(i)
+                    return
+                i += direction
+
     def _on_destroy(self) -> None:
         super()._on_destroy()
         self._on_chosen = None
 
-    def set_box_width(self, width: float) -> None:
-        """Sets the width of the menu's box (its window's, less the shadow's margins)."""
-        _, right, _, left = self.shadow_margins
-        self.set_width(left + width + right)
+    def get_shadow(self) -> BoxShadow | None:
+        """A styled menu's shadow (its style's), else none."""
+        return None if self._menu_style is None else self._menu_style.shadow
 
     def on_paint(self) -> None:
         dc = self.create_dc()
         theme = self.theme
         if self._menu_style is not None:
-            top, right, bottom, left = self.shadow_margins
-            box = (left, top, self.width - left - right, self.height - top - bottom)
-            theme.paint_styled_menu(dc, self.items, box, self._menu_style, self._temp_index)
+            theme.paint_styled_menu(dc, self.items, self._menu_style, self._temp_index)
             return
-        theme.paint_items(dc, self.items, self.size, self.padding, self._temp_index)
+        shown = self.items[self._first : self._first + self._count]
+        row = self._temp_index - self._first
+        highlighted = row if 0 <= row < self._count else None
+        theme.paint_items(dc, shown, self.size, self.padding, highlighted)
+        if self.has_scroll_bar():
+            top, height = self._thumb()
+            dc.set_fill_colour(theme.scroll_thumb)
+            x = self.width - THUMB_MARGIN - THUMB_WIDTH
+            dc.draw_filled_rectangle((x, top), (THUMB_WIDTH, height))
 
     def set_index(self, index: int) -> None:
         if index == self.index:
@@ -393,6 +533,7 @@ class ChoiceMenu(BorderlessWindow):
         if index == self._temp_index:
             return
         self._temp_index = index
+        self._scroll_into_view(index)
         self.refresh()
 
 

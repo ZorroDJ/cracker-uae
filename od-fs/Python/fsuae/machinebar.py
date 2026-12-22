@@ -12,7 +12,7 @@ from fsgui.item import Item, same_items
 from fsgui.label import Label
 from fsgui.layout import HorizontalLayout, VerticalLayout
 from fsgui.segmentedchoice import SegmentedChoice
-from fsgui.theme import FlatStyle
+from fsgui.theme import FlatStyle, ThemeColour
 from fsgui.widget import Widget
 from uae.config.basemodels import base_models
 from uae.config.configuration import Configuration, Edit, EditUnavailable, KeySet
@@ -30,7 +30,7 @@ from uae.config.variants import model_variants
 from fsuae.hardware import find_rom
 
 from fsuae.configrows import RowWindow
-from fsuae.gui.theme import card_background, fsuae_theme, secondary_text
+from fsuae.gui.theme import card_background, flat_outline, fsuae_theme, secondary_text
 
 logger = logging.getLogger(__name__)
 
@@ -42,8 +42,9 @@ LABEL_GAP = 8
 LABEL_FONT = Font("UI", 12, Font.SEMI_BOLD, letter_spacing=0.06)
 LABEL_HEIGHT = 16
 
-STYLE = FlatStyle()
+STYLE = FlatStyle(gradient=True, separator=flat_outline)
 MODEL_FONT = Font("UI", 13, Font.SEMI_BOLD)
+VARIANT_FONT = Font("UI", 13, Font.SEMI_BOLD)
 VIDEO_FONT = Font("UI", 13, Font.SEMI_BOLD)
 MODEL_WIDTH = 240
 # The narrowest the variant gets before its text is cut short.
@@ -54,10 +55,11 @@ STANDARD_NAMES = {"pal": "PAL", "ntsc": "NTSC"}
 
 
 class ColumnLabel(Label):
-    """A column's label: in capitals by its style, so that the text translates as written."""
+    """A column's label (also a section's heading): in capitals by its style, so that the text
+    translates as written; in the secondary text colour unless another is given."""
 
-    def __init__(self, text: str) -> None:
-        super().__init__(text, font=LABEL_FONT, text_color=secondary_text, upper=True)
+    def __init__(self, text: str, text_color: ThemeColour = secondary_text) -> None:
+        super().__init__(text, font=LABEL_FONT, text_color=text_color, upper=True)
 
     def calculate_min_height(self, width: float) -> float:
         return LABEL_HEIGHT
@@ -78,7 +80,7 @@ class MachineBar(Widget):
                 self.model_choice.set_min_width(MODEL_WIDTH).fill()
             with VerticalLayout(gap=LABEL_GAP).expand():
                 ColumnLabel("Variant")
-                self.variant_choice = Choice([], controlled=True, style=STYLE)
+                self.variant_choice = Choice([], font=VARIANT_FONT, controlled=True, style=STYLE)
                 self.variant_choice.set_min_width(VARIANT_MIN_WIDTH).fill()
             with VerticalLayout(gap=LABEL_GAP):
                 ColumnLabel("Video")

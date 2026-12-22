@@ -7,6 +7,9 @@
 #include "zfile.h"
 #include "gui.h"
 #include "uae.h"
+#ifdef FSUAE
+#include "uae/fs.h"
+#endif
 
 #include "ipf.h"
 
@@ -37,8 +40,11 @@ int caps_init(void)
 {
 	if (ipf_init())
 		return 1;
+#ifdef FSUAE
+	uae_fs_caps_open_failed(false);
+#endif
 	if (!caps_notified)
-		notify_user(NUMSG_OLDCAPS);
+		notify_user(NUMSG_NOCAPS);
 	caps_notified = true;
 	return 0;
 }
@@ -84,8 +90,13 @@ int caps_loadimage(struct zfile *zf, int drv, int *num_tracks)
 	xfree(buf);
 
 	if (type < 0) {
-		if (type == IPF_IMAGE_UNSUPPORTED && !caps_notified)
-			notify_user(NUMSG_OLDCAPS);
+		if (type == IPF_IMAGE_UNSUPPORTED) {
+#ifdef FSUAE
+			uae_fs_caps_open_failed(true);
+#endif
+			if (!caps_notified)
+				notify_user(NUMSG_OLDCAPS);
+		}
 		caps_notified = true;
 		write_log(_T("caps: unsupported image type %d\n"), type);
 		return 0;

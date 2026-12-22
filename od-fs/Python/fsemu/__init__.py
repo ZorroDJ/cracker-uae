@@ -3,21 +3,29 @@ import logging
 import fsemu_c
 from fsapp.surfaceapi._capsule import SurfaceCapsule
 from fsapp.surfaceapi._handover import adopt_child
-from fsapp.surfaceapi.v1 import ScaleSupport, Surface
+from fsapp.surfaceapi.v1 import ScaleSupport, Surface, SurfaceEventHandler
 
 logger = logging.getLogger(__name__)
 
 # The app event (fsapp.eventservice) fsemu sends when the emulation session has ended
-# (fsemu-frame.h).
+# (fs/emu/frame.h).
 SESSION_ENDED_EVENT = "FSEMU_SESSION_ENDED"
 # The app event fsemu sends when the emulation surface gets a frame while it has none: the session's
-# first (fsemu-video.h).
+# first (fs/emu/video.h).
 FIRST_FRAME_EVENT = "FSEMU_FIRST_FRAME"
 
 
 def post(action: int) -> None:
     logger.debug("fsemu.post %d", action)
     fsemu_c.post(action)
+
+
+def resume_if_paused() -> None:
+    """Resumes the emulation if it is paused (posted to the main thread, as the pause shortcut
+    does), so that it handles the commands that wait while it is paused."""
+    if fsemu_c.is_paused():
+        logger.info("Resuming the paused emulation")
+        fsemu_c.set_paused(False)
 
 
 def set_performance_gui(value: str) -> bool:
@@ -28,8 +36,9 @@ def set_performance_gui(value: str) -> bool:
 
 def set_screenshots_output_dir(path: str) -> None:
     """Sets where screenshots go, from the screenshots_output_dir setting ("" for the default
-    screenshots directory, FS-UAE in the user's Pictures folder). FSEMU_SCREENSHOTS_DIR comes
-    first. The directory is created when the next screenshot is taken."""
+    screenshots directory the application gives, FS-UAE's Screenshots in the data directory).
+    FSEMU_SCREENSHOTS_DIR comes first. The directory is created when the next screenshot is
+    taken."""
     fsemu_c.set_screenshots_output_dir(path)
 
 
@@ -61,12 +70,15 @@ def get_picture_rectangle() -> tuple[tuple[int, int, int, int], tuple[int, int, 
     return fsemu_c.get_picture_rectangle()
 
 
-def adopt_emulation_surface(parent: Surface) -> Surface:
+def adopt_emulation_surface(parent: Surface, handler: SurfaceEventHandler | None = None) -> Surface:
     """Hands the emulation surface (one for the whole process, created by fsemu, with its content
     drawn by fsemu) over to the program's emulator window: makes it a child of parent, the window's
-    surface, and returns it as a version 1 handle, hidden, which the window places, sizes and shows
+    surface, with handler getting the events routed to the surface itself (not those that go to the
+    Amiga), and returns it as a version 1 handle, hidden, which the window places, sizes and shows
     like any surface. Unstable: for the program, not for plugins."""
-    return adopt_child(SurfaceCapsule(fsemu_c.emulation_surface()), parent, ScaleSupport.ANY)
+    return adopt_child(
+        SurfaceCapsule(fsemu_c.emulation_surface()), parent, ScaleSupport.ANY, handler
+    )
 
 
 # --------

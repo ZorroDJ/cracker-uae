@@ -1,5 +1,5 @@
 # _fsapp_image.pyi
-"""Typing stubs for the `_fsapp_image` C extension (fsapp/fsapp-image.h): images, drawn in a
+"""Typing stubs for the `_fsapp_image` C extension (fs/app/image.h): images, drawn in a
 surface's buffer (pixels), within a clip rectangle (_fsapp_surface). Call them on the UI thread. An
 image is freed with its capsule."""
 
@@ -15,6 +15,14 @@ def load(path: str, /) -> object:
 
     Raises:
         RuntimeError: If the image cannot be loaded.
+    """
+
+def load_data(data: bytes | bytearray | memoryview, /) -> object:
+    """An image decoded from an image file's data in memory (PNG and the other formats SDL_image
+    reads).
+
+    Raises:
+        RuntimeError: If the data cannot be decoded.
     """
 
 def load_sized_svg(path: str, width: int, height: int, /) -> object:
@@ -57,6 +65,15 @@ def create(width: int, height: int, pixels: bytes | bytearray | memoryview, /) -
 
 def get_pixels(image: object, /) -> bytes:
     """A copy of the image's pixels, premultiplied, bytes B, G, R, A, rows of width * 4 bytes.
+
+    Raises:
+        RuntimeError: If the image cannot be converted.
+    """
+
+def get_rgba_pixels(image: object, /) -> bytes:
+    """A copy of the image's own pixels, bytes R, G, B, A with straight alpha, rows of width * 4
+    bytes from the top: a loaded file's pixels as the file has them (an image made with create has
+    premultiplied ones).
 
     Raises:
         RuntimeError: If the image cannot be converted.

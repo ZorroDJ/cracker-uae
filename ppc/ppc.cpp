@@ -805,10 +805,10 @@ bool uae_ppc_cpu_unlock(void)
 	return false;
 }
 
-void uae_ppc_interrupt(bool active)
+void uae_ppc_interrupt(volatile bool *active)
 {
 	PPCLockStatus status = get_ppc_lock(PPC_RELEASE_SPINLOCK);
-	impl.external_interrupt(active);
+	impl.external_interrupt(*active);
 	release_ppc_lock(status);
 }
 
@@ -830,3 +830,13 @@ void uae_ppc_pause(int pause)
 	}
 #endif
 }
+
+#ifdef FSUAE
+// Lets the PPC in while the emulation thread waits (custom.cpp's line wait), with the JIT flush the
+// 68k side may have asked for. The caller takes the lock again with uae_ppc_spinlock_get.
+void uae_ppc_release_for_wait(void)
+{
+	request_qemu_ppc_jit_flush();
+	uae_ppc_spinlock_release();
+}
+#endif

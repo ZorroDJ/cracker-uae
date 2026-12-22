@@ -3,13 +3,15 @@
 # the dist entry script (od-fs/build/dist/dist) configures, builds, assembles and archives each dist
 # and runs the dist check on the archive, and the Linux x86_64 and the macOS dists are smoke-tested
 # (od-fs/build/dist/smoke.py). The archives are kept as artifacts, named for the dist version
-# (FS-UAE-<version>-dev.<date>T<time>+g<hash>-<triplet>, or FS-UAE-<version>-<triplet> for a
+# (FS-UAE_<version>-dev.<date>T<time>+g<hash>_<triplet>, or FS-UAE_<version>_<triplet> for a
 # v<version> tag; see od-fs/build/dist/version.py), and so are the symbols archives next to them
-# (FS-UAE-<version>-<triplet>-symbols.tar.xz, with the debug symbols of FS-UAE's executable; the
+# (FS-UAE_<version>_<triplet>_symbols.tar.xz, with the debug symbols of FS-UAE's executable; the
 # Linux, macOS and Windows dists have them). For v* tags, the release job then makes a draft
-# GitHub Release with the archives, the symbols archives, the source tarball (source.yml) and
-# SHA256SUMS. For pushes to main of FrodeSolheim/fs-uae, the dev-release job replaces the files of
-# the rolling "dev" pre-release with the archives (the symbols stay with the run, as artifacts).
+# GitHub Release with the archives, the symbols archives, the source tarball (source.yml), the OBS
+# files (the obs job) and SHA256SUMS. For pushes to main of FrodeSolheim/fs-uae, the dev-release job
+# replaces the files of the rolling "dev" pre-release with the archives, the source tarball and the
+# OBS files (the symbols stay with the run, as artifacts), and has the OBS package
+# home:FrodeSolheim:dev/fs-uae-5 fetch them.
 # The official dists, made with the crash reporting SDK, also upload their debug files to Sentry.
 #
 # The Linux dists are made directly on ubuntu-24.04 (x86_64) and ubuntu-24.04-arm (aarch64)
@@ -29,7 +31,7 @@
 #   act push -W .github/workflows/dist.yml -P ubuntu-24.04=catthehacker/ubuntu:act-24.04
 #
 # act skips the macOS jobs there (they need a Mac); on a Mac, act runs them on the Mac itself with
-# -P macos-15=-self-hosted -P macos-15-intel=-self-hosted.
+# -P macos-26=-self-hosted -P macos-15=-self-hosted -P macos-15-intel=-self-hosted.
 
 name: Dist
 
@@ -116,7 +118,7 @@ jobs:
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
               $tools $libraries
 
-      # The env prefix (SDL3, SDL3_image, SDL3_ttf, Python and sentry-native, built by the env
+      # The env prefix (SDL3, SDL3_image, Python and sentry-native, built by the env
       # system for the dist), rebuilt only when the env system, its recipes or the packages it builds
       # against change. Saved right after it is set up, so that a failing build does not throw it away.
       - name: Restore the env prefix
@@ -325,8 +327,41 @@ jobs:
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
         run: python3 od-fs/build/dist/upload_symbols.py "$TRIPLET"
 
+  # The macOS app icon (Assets.car and FS-UAE.icns, see od-fs/build/macos/app-icon.sh), made on a
+  # macOS 26 runner with its default Xcode, for both macOS dists, which copy it
+  # (FSUAE_APP_ICON_DIR) instead of running actool: Xcode 26's actool, which compiles the Icon
+  # Composer document, crashes on the macOS 15 runners (IBPlatformToolFailureException, the
+  # AssetCatalogAgent closes the connection; every Xcode 26 on the macos-15 arm64 image did, on
+  # macOS 15.8.3), and the dists stay on macOS 15 for Xcode 16 and its SDK (see the macos job).
+  macos-icon:
+    name: macOS app icon
+    runs-on: macos-26
+    steps:
+      # See the Linux job.
+      - uses: actions/checkout@v7
+        if: github.event_name != 'pull_request'
+      - uses: actions/checkout@v7
+        if: github.event_name == 'pull_request'
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+
+      - name: Make the app icon
+        run: |
+          echo "Xcode: $(xcode-select -p), macOS $(sw_vers -productVersion)"
+          sh od-fs/build/macos/app-icon.sh . "$RUNNER_TEMP/app-icon"
+
+      - name: Keep the app icon
+        uses: actions/upload-artifact@v5
+        with:
+          name: macos-app-icon
+          path: |
+            ${{ runner.temp }}/app-icon/Assets.car
+            ${{ runner.temp }}/app-icon/FS-UAE.icns
+          if-no-files-found: error
+
   macos:
     name: macOS ${{ matrix.triplet }} on ${{ matrix.runner }}
+    needs: macos-icon
     strategy:
       fail-fast: false
       matrix:
@@ -388,26 +423,41 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha }}
 
+      # The app icon from the macos-icon job, which the build copies instead of running actool.
+      - name: Get the app icon
+        uses: actions/download-artifact@v5
+        with:
+          name: macos-app-icon
+          path: ${{ runner.temp }}/app-icon
+      - name: Use the app icon
+        run: echo "FSUAE_APP_ICON_DIR=$RUNNER_TEMP/app-icon" >> "$GITHUB_ENV"
+
       # The build tools, which on a Mac come from Homebrew (installed only when missing, so that a
       # Mac running this with act keeps its own): autoconf and automake for od-fs/bootstrap,
       # pkg-config, CMake, Meson and Ninja for the env recipes, unix2dos for the dist's README.
-      # Everything the dist links is built by the env system. dmgbuild (with
-      # pyobjc-framework-Quartz for the volume's badge icon, see od-fs/build/dist/macos/settings.py)
-      # in a virtual environment, linked from a directory of its own so that python3 stays the
-      # system's. Rosetta for the x86_64 dist on an arm64 runner, if the image does not have it.
+      # Everything the dist links is built by the env system. Meson comes from PyPI instead: Homebrew
+      # has no bottles for Intel Macs, and its Meson builds Python, OpenSSL and CMake from source
+      # there, which takes longer than the job may run. dmgbuild (with pyobjc-framework-Quartz for
+      # the volume's badge icon, see od-fs/build/dist/macos/settings.py) and Meson in a virtual
+      # environment, linked from a directory of its own so that python3 stays the system's.
+      # Rosetta for the x86_64 dist on an arm64 runner, if the image does not have it.
       - name: Install the tools
         id: tools
         run: |
           # The SDK the env prefix is built with (for its cache key).
           echo "Xcode: $(xcode-select -p), macOS SDK $(xcrun --show-sdk-version)"
           echo "sdk=$(xcrun --show-sdk-version)" >> "$GITHUB_OUTPUT"
-          for tool in autoconf automake pkg-config:pkgconf cmake meson ninja unix2dos:dos2unix; do
+          for tool in autoconf automake pkg-config:pkgconf cmake ninja unix2dos:dos2unix; do
               command -v "${tool%%:*}" > /dev/null || brew install "${tool#*:}"
           done
-          python3 -m venv "$RUNNER_TEMP/dmgbuild"
-          "$RUNNER_TEMP/dmgbuild/bin/pip" install --quiet "dmgbuild[badge-icons]==1.6.7"
+          python3 -m venv "$RUNNER_TEMP/tools"
+          "$RUNNER_TEMP/tools/bin/pip" install --quiet "dmgbuild[badge-icons]==1.6.7"
           mkdir -p "$RUNNER_TEMP/bin"
-          ln -sf "$RUNNER_TEMP/dmgbuild/bin/dmgbuild" "$RUNNER_TEMP/bin/dmgbuild"
+          ln -sf "$RUNNER_TEMP/tools/bin/dmgbuild" "$RUNNER_TEMP/bin/dmgbuild"
+          if ! command -v meson > /dev/null; then
+              "$RUNNER_TEMP/tools/bin/pip" install --quiet "meson==1.12.1"
+              ln -sf "$RUNNER_TEMP/tools/bin/meson" "$RUNNER_TEMP/bin/meson"
+          fi
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
           if [ "$ARCH" = x86_64 ] && [ "$(uname -m)" = arm64 ] &&
               ! arch -x86_64 /usr/bin/true 2> /dev/null; then
@@ -555,13 +605,44 @@ jobs:
           name: smoke-test-${{ matrix.triplet }}-${{ matrix.runner }}
           path: ${{ runner.temp }}/smoke
 
-  # The source tarball, for releases: source.yml (make distcheck) as a reusable workflow, so that
-  # its artifact (named source) is in this run. Pull requests and pushes to main run source.yml on
-  # its own.
+  # The source tarball, for releases and the dev pre-release: source.yml (make distcheck) as a
+  # reusable workflow, so that its artifact (named source) is in this run. Pull requests run
+  # source.yml on its own.
   source:
     name: Source
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: >-
+      startsWith(github.ref, 'refs/tags/v')
+      || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     uses: ./.github/workflows/source.yml
+
+  # The files the OBS package fs-uae-5 is built from besides the source tarball
+  # (od-fs/build/dist/obs/obs-files.sh, from the packaging in the tarball), kept as the artifact
+  # obs for the releases.
+  obs:
+    name: OBS files
+    needs: [source]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install packages
+        run: sudo apt-get install -y dpkg-dev
+
+      - name: Get the source tarball
+        uses: actions/download-artifact@v5
+        with:
+          name: source
+          path: ${{ runner.temp }}/source
+
+      - name: Make the OBS files
+        run: od-fs/build/dist/obs/obs-files.sh "$RUNNER_TEMP"/source/*.tar.gz "$RUNNER_TEMP/obs"
+
+      - name: Keep the OBS files
+        uses: actions/upload-artifact@v5
+        with:
+          name: obs
+          path: ${{ runner.temp }}/obs/*
+          if-no-files-found: error
 
   # Tag builds (v*) make the same dists, named for the tag's version (the dist entry script fails a
   # tag that does not match the version in configure.ac, before building, so the release job does
@@ -572,7 +653,7 @@ jobs:
   release:
     name: Draft release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [linux, windows, macos, source]
+    needs: [linux, windows, macos-icon, macos, source, obs]
     runs-on: ubuntu-24.04
     # Only this job and the dev-release job can write to the repository (its releases).
     permissions:
@@ -597,7 +678,8 @@ jobs:
         with:
           path: ${{ runner.temp }}/artifacts
 
-      # The archive of each platform, the symbols archives and the source tarball, with SHA256SUMS.
+      # The archive of each platform, the symbols archives, the source tarball and the OBS files,
+      # with SHA256SUMS.
       # The x86_64 .dmg made under Rosetta and its symbols (the artifacts named rosetta-FS-UAE-...,
       # when they are made) are left out.
       - name: Gather the release files
@@ -618,17 +700,18 @@ jobs:
   # the latest development build can be downloaded without a GitHub account, from links that stay
   # the same
   # (https://github.com/<owner>/<repo>/releases/download/dev/<name>). The archives have the names
-  # FS-UAE-dev-<triplet>.<extension>, with SHA256SUMS, whose first line names the version, as do the
-  # title and notes; the source tarball is left out (source.yml runs on its own for pushes to main;
-  # GitHub's "Source code" archives of the pre-release are of the commit). The pre-release is never
-  # marked as the latest release. A run whose dists fail leaves the previous build there. See
-  # od-fs/build/dist/dev_release.py for how the files are replaced.
+  # FS-UAE_dev_<triplet>.<extension>, with SHA256SUMS, whose first line names the version, as do the
+  # title and notes; with them, the source tarball and the OBS files, which the OBS package
+  # home:FrodeSolheim:dev/fs-uae-5 fetches (GitHub's "Source code" archives of the pre-release are
+  # of the commit). The pre-release is never marked as the latest release. A run whose dists fail
+  # leaves the previous build there. See od-fs/build/dist/dev_release.py for how the files are
+  # replaced.
   dev-release:
     name: Dev pre-release
     if: >-
       github.event_name == 'push' && github.ref == 'refs/heads/main'
       && github.repository == 'FrodeSolheim/fs-uae'
-    needs: [linux, windows, macos]
+    needs: [linux, windows, macos-icon, macos, source, obs]
     runs-on: ubuntu-24.04
     # Only this job and the release job can write to the repository (its releases and tags).
     permissions:
@@ -666,7 +749,8 @@ jobs:
           path: ${{ runner.temp }}/artifacts
 
       # The archive of each platform (not an x86_64 .dmg made under Rosetta, nor the symbols
-      # archives) under its name in the pre-release, with SHA256SUMS.
+      # archives) under its name in the pre-release, the source tarball and the OBS files, with
+      # SHA256SUMS.
       - name: Gather the files
         env:
           VERSION: ${{ steps.version.outputs.version }}
@@ -682,3 +766,24 @@ jobs:
         run: |
           python3 od-fs/build/dist/dev_release.py --commit "$GITHUB_SHA" --version "$VERSION" \
               "$RUNNER_TEMP/dev-release"
+
+      # The OBS package home:FrodeSolheim:dev/fs-uae-5 fetches the files of the dev pre-release with
+      # its source services, which a token that can only run them (OBS_SERVICE_TOKEN_DEV)
+      # triggers. Only when the pre-release now has this build (not when a newer one is there).
+      - name: Update the OBS package
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          OBS_TOKEN: ${{ secrets.OBS_SERVICE_TOKEN_DEV }}
+        run: |
+          if [ "$(gh api "repos/$GH_REPO/git/ref/tags/dev" --jq .object.sha)" != "$GITHUB_SHA" ]; then
+              echo "The dev pre-release has a newer build; the OBS package is left as it is."
+              exit 0
+          fi
+          if [ -z "$OBS_TOKEN" ]; then
+              echo "::warning::No OBS_SERVICE_TOKEN_DEV secret: the OBS package was not updated."
+              exit 0
+          fi
+          curl --fail-with-body --silent --show-error -X POST \
+              -H "Authorization: Token $OBS_TOKEN" \
+              "https://api.opensuse.org/trigger/runservice?project=home:FrodeSolheim:dev&package=fs-uae-5"

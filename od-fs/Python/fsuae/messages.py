@@ -6,7 +6,7 @@ from uae.config.session import Command, FloppyCommand, OptionCommand, WriteProte
 
 logger = logging.getLogger(__name__)
 
-# The FS-UAE messages are the ordered command channel to the session (od-fs/fsuae/fsuae-messages.h):
+# The FS-UAE messages are the ordered command channel to the session (od-fs/fs/uae/messages.h):
 # the session handles them in order at the frame boundary, before the report.
 
 # A hard reset. This message would make sense for net play clients
@@ -26,6 +26,9 @@ FSUAE_MESSAGES_FLOPPY = 10016
 # Write-protects a floppy drive's disk (1), or makes it writable (0):
 # <launch>\n<request>\n<drive>\n<1|0>.
 FSUAE_MESSAGES_WRITE_PROTECT = 10017
+# Stops the launch's session (<launch>); the core then waits for the next start, and sends the
+# session's stopped event once the shutdown is complete.
+FSUAE_MESSAGES_STOP = 10018
 
 _channel = None
 
@@ -75,6 +78,15 @@ class ChannelSender:
 def hard_reset() -> None:
     """Resets the Amiga (a hard reset), after the commands sent before it."""
     post_fsuae_message(FSUAE_MESSAGES_RESET)
+
+
+def stop_session(launch: int) -> None:
+    """Stops the launch's session, after the commands sent before it, through the core's normal
+    shutdown (its floppies and hard drives flushed and closed). The core then waits for the next
+    start, and sends the stopped event (uae.config.session.SessionStopped) with the launch once
+    the shutdown is complete. The core ignores it (logged) when the launch's session is not the one
+    that runs."""
+    post_fsuae_message(FSUAE_MESSAGES_STOP, str(launch))
 
 
 # def process_fsuae_messages() -> None:

@@ -180,7 +180,7 @@ static const struct gfxboard boards[] =
 		GFXBOARD_ID_CV64_Z3,
 		_T("CyberVision 64 [Zorro III]"), _T("Phase 5"), _T("CV64_Z3"),
 		8512, 34, 0, 0,
-		0x00000000, 0x00200000, 0x00400000, 0x20000000, 0, 3, 2, false, false,
+		0x00000000, 0x00200000, 0x00400000, 0x20000000, 0, 3, 2, false, true,
 		0, 0, NULL, &s3_cybervision_trio64_device, 0x40
 	},
 	{
@@ -218,8 +218,6 @@ static const struct gfxboard boards[] =
 		0x00100000, 0x00100000, 0x00200000, 0x00200000, CIRRUS_ID_CLGD5428, 2, 2, false, true,
 		0, 0, NULL, &gd5428_device
 	},
-#ifdef FSUAE
-#else
 	{
 		GFXBOARD_ID_PICASSO4_Z2,
 		_T("Picasso IV [Zorro II]"), _T("Village Tronic"), _T("PicassoIV_Z2"),
@@ -408,7 +406,6 @@ static const struct gfxboard boards[] =
 		0x00000000, 0x00200000, 0x00800000, 0x10000000, 0, BOARD_PCI, -1, false, false,
 		0, 0, NULL, &mystique_220_device, 0, GFXBOARD_BUSTYPE_PCI
 	},
-#endif // !FSUAE
 #if 0
 	{
 		GFXBOARD_ID_GD5446_PCI,
@@ -426,7 +423,7 @@ static const struct gfxboard boards[] =
 		ROMTYPE_x86_VGA
 	},
 	{
-		NULL
+		0
 	}
 };
 
@@ -1025,13 +1022,9 @@ static void reinit_vram(struct rtggfxboard *gb, uaecptr vram, bool direct)
 	gb->vramend += gb->vram_start_offset;
 	if (gb->gfxchipdev) {
 		svga_setvram(gb->gfxchipobject2, gb->vram);
-#ifdef FSUAE
-		uae_log_warning("voodoo_update_vram disabled atm");
-#else
 		if (gb->rbc->rtgmem_type == GFXBOARD_ID_VOODOO3_PCI || gb->rbc->rtgmem_type == GFXBOARD_ID_VOODOO5_PCI) {
 			voodoo_update_vram(gb->gfxchipobject);
 		}
-#endif
 	}
 }
 
@@ -7210,7 +7203,7 @@ uae_u8 *gfxboard_getrtgbuffer(int monid, int *widthp, int *heightp, int *pitch, 
 
 	uae_u8 *d = dst;
 	for (int yy = 0; yy < height; yy++) {
-		uae_u8 *s = gfxchip_getbuffer32(gb->gfxchip, 32, 0, yy);
+		uae_u8 *s = gfxchip_getbuffer32(gb->gfxchip, -1, -1, yy);
 		memcpy(d, s, width * 4);
 		d += width * 4;
 	}

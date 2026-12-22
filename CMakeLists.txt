@@ -361,9 +361,9 @@ set(WINUAE_DRIVE_SOUNDS_SHA256
 set(WINUAE_DRIVE_SOUNDS_DIR "${CMAKE_BINARY_DIR}/_deps/drive-sounds"
     CACHE PATH "Cache directory containing plugins/floppysounds from drive_sounds.zip")
 
-set(WINUAE_QEMU_UAE_QEMU_VERSION "11.1.3" CACHE STRING
+set(WINUAE_QEMU_UAE_QEMU_VERSION "11.1.4" CACHE STRING
     "QEMU release to use for the bundled PPC plugin")
-set(WINUAE_QEMU_UAE_BUILDER_REVISION "3047b78acb4f33737a06a57392d472356fe57ac7"
+set(WINUAE_QEMU_UAE_BUILDER_REVISION "33b95a6fd7a47a97cc885f917f51c53041e886cb"
     CACHE STRING "Commit used for automatically cloned QEMU-UAE builders")
 set(WINUAE_QEMU_UAE_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../qemu-uae"
     CACHE PATH "QEMU-UAE plugin source directory")
@@ -521,10 +521,10 @@ if(WINUAE_UNIX_WITH_ARCHIVES OR WINUAE_UNIX_WITH_CHD)
 endif()
 
 target_compile_options(winuae_core PRIVATE
-    $<$<COMPILE_LANGUAGE:CXX>:-Wno-c++11-narrowing>
+    $<$<COMPILE_LANG_AND_ID:CXX,Clang,AppleClang>:-Wno-c++11-narrowing>
     $<$<COMPILE_LANG_AND_ID:CXX,GNU>:-Wno-narrowing>
     $<$<COMPILE_LANGUAGE:CXX>:-Wno-deprecated-declarations>
-    $<$<COMPILE_LANGUAGE:CXX>:-Wno-deprecated-register>
+    $<$<COMPILE_LANG_AND_ID:CXX,Clang,AppleClang>:-Wno-deprecated-register>
     $<$<COMPILE_LANGUAGE:CXX>:-Wno-format-security>
     $<$<COMPILE_LANGUAGE:CXX>:-Wno-multichar>
     $<$<COMPILE_LANGUAGE:CXX>:-Wno-register>
@@ -1788,7 +1788,7 @@ endif()
 if(WINUAE_UNIX_WITH_BSDSOCKET)
     set(WINUAE_UNIX_ENABLE_BSDSOCKET ON)
     target_compile_definitions(winuae_unix_core_defs INTERFACE BSDSOCKET=1)
-    list(APPEND WINUAE_UNIX_EXTRA_SOURCES od-unix/bsdsock_unix.cpp bsdsocket_results.cpp)
+    list(APPEND WINUAE_UNIX_EXTRA_SOURCES od-unix/bsdsock_unix.cpp bsdsocket_results.cpp od-generic/bsdsocket_host.cpp od-generic/bsdsocket_wait.cpp od-generic/bsdsocket_netdb.cpp)
 endif()
 
 if(WINUAE_UNIX_WITH_UAESCSI)
@@ -1845,6 +1845,7 @@ endif()
 target_compile_definitions(winuae_unix_core_defs INTERFACE NCR=1 NCR9X=1)
 set_source_files_properties(ncr_scsi.cpp ncr9x_scsi.cpp PROPERTIES COMPILE_DEFINITIONS WITH_QEMU_CPU=1)
 list(APPEND WINUAE_UNIX_EXTRA_SOURCES
+    a4092.cpp
     ncr_scsi.cpp
     ncr9x_scsi.cpp
     qemuvga/esp.cpp
@@ -2211,6 +2212,7 @@ set(WINUAE_CORE_SOURCES
     scp.cpp
     scsi.cpp
     scsiemul.cpp
+    scsinet.cpp
     scsitape.cpp
     specialmonitors.cpp
     statusline.cpp
@@ -2391,6 +2393,7 @@ winuae_unix_register_test(winuae_unix_registry_test)
 
 add_executable(winuae_unix_socket_results_test EXCLUDE_FROM_ALL
     bsdsocket_results.cpp
+    od-generic/bsdsocket_netdb.cpp
     od-unix/bsdsocket_results_test.cpp
 )
 target_include_directories(winuae_unix_socket_results_test PRIVATE
@@ -2956,7 +2959,7 @@ if(UNIX AND WINUAE_UNIX_WITH_PPC_QEMU AND NOT WINUAE_UNIX_EXTERNAL_QEMU_UAE_PLUG
             "way to provide qemu-uae.so was found. Provide one of:\n"
             "  -DWINUAE_QEMU_UAE_PLUGIN_FILE=/path/to/qemu-uae.so (prebuilt plugin)\n"
             "  -DWINUAE_QEMU_UAE_BUILDER_DIR=/path/to/uae-ppc-plugin (builder checkout; "
-            "offline builds also want -DWINUAE_QEMU_UAE_QEMU_TARBALL=/path/to/qemu-11.1.3.tar.xz)\n"
+            "offline builds also want -DWINUAE_QEMU_UAE_QEMU_TARBALL=/path/to/qemu-11.1.4.tar.xz)\n"
             "  -DWINUAE_QEMU_UAE_BUILDER_FETCH=ON to clone ${WINUAE_QEMU_UAE_BUILDER_URL} at build time\n"
             "  a qemu-uae source tree at ${WINUAE_QEMU_UAE_SOURCE_DIR}\n"
             "Or use -DWINUAE_UNIX_EXTERNAL_QEMU_UAE_PLUGIN=ON when a separate "
@@ -2992,9 +2995,16 @@ if(UNIX AND WINUAE_UNIX_WITH_FLOPPYBRIDGE
         set(WINUAE_FLOPPYBRIDGE_BUILD_SOURCE_DIR
             "${WINUAE_FLOPPYBRIDGE_SOURCE_DIR}")
     endif()
+    set(WINUAE_FLOPPYBRIDGE_CXX "${CMAKE_CXX_COMPILER}")
+    if(CMAKE_CXX_COMPILER_ARG1)
+        string(STRIP "${CMAKE_CXX_COMPILER_ARG1}" WINUAE_FLOPPYBRIDGE_CXX_ARG1)
+        if(WINUAE_FLOPPYBRIDGE_CXX_ARG1)
+            string(APPEND WINUAE_FLOPPYBRIDGE_CXX " ${WINUAE_FLOPPYBRIDGE_CXX_ARG1}")
+        endif()
+    endif()
     add_custom_command(OUTPUT "${WINUAE_FLOPPYBRIDGE_PLUGIN_PATH}"
         COMMAND "${CMAKE_COMMAND}" -E env
-            "CXX=${CMAKE_CXX_COMPILER}"
+            "CXX=${WINUAE_FLOPPYBRIDGE_CXX}"
             "WINUAE_MACOS_DEPLOYMENT_TARGET=${CMAKE_OSX_DEPLOYMENT_TARGET}"
             "WINUAE_FLOPPYBRIDGE_SOURCE_DIR=${WINUAE_FLOPPYBRIDGE_BUILD_SOURCE_DIR}"
             "WINUAE_FLOPPYBRIDGE_WORK_DIR=${CMAKE_BINARY_DIR}/_deps/floppybridge"

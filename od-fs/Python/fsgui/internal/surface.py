@@ -1,4 +1,4 @@
-from fsapp.surfaceapi.v1 import Canvas, PointerShape
+from fsapp.surfaceapi.v1 import Canvas, PointerShape, Shadow
 from fsapp.surfaceapi.v1 import Surface as SurfaceHandle
 
 from ..types import Size
@@ -24,7 +24,7 @@ class Surface:
         return self.handle.size
 
     def resize(self, size: tuple[int, int]) -> None:
-        self.handle.resize(*size)
+        self.handle.resize(size)
 
     def canvas(self) -> Canvas:
         """A new canvas for drawing in the surface's buffer (take a new one after a resize)."""
@@ -73,6 +73,11 @@ class Surface:
         if shape != self._pointer_shape:
             self._pointer_shape = shape
             self.handle.set_pointer_shape(shape)
+
+    def set_shadow(self, shadow: Shadow | None) -> None:
+        """The surface's shadow in its pixels, or None; asked of fsapp only when it changes."""
+        if shadow != self.handle.shadow:
+            self.handle.set_shadow(shadow)
 
     def request_clipboard_text(self) -> None:
         """Asks for the clipboard's text, which comes as ClipboardText."""

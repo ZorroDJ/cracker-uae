@@ -6,50 +6,52 @@ configuration for an expanded A1200 that boots it straight into WHDLoad.
 The entry points are `prepare_whdload_run` and `prepare_whdload_drive` (the hard drive only, for a
 configuration that gives the model and Kickstart, and the WHDLoad arguments), and
 `detect_whdload_arguments` (the slave and arguments a configuration saves as `whdload_args`).
+The WHDLoad support files (`C/WHDLoad` of the version chosen, the Kickstart relocation tables, the
+XPK libraries and `C/OSEmu.400`) are read from the WHDLoad support archives in the resource roots
+(`fsgameutil.whdloadsupport`); nothing is downloaded here.
+
 This module has no GUI, emulator or global-state dependencies (only the bundled `lhafile` package,
 which needs `lzhlib`), so it can be used and tested under a plain Python interpreter (the tests are
 in `od-fs/tests/whdload`).
 """
 
-import hashlib
+import itertools
 import logging
 import os
 import re
 import shutil
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import BinaryIO, Protocol
 
+from fsgameutil.resources import find_resource
+from fsgameutil.whdloadsupport import (
+    DEFAULT_TABLE,
+    DEFAULT_VERSION,
+    SupportTable,
+    WHDLoadSupportError,
+    read_support_files,
+)
 from lhafile import LhaFile
 
+from fsuae.checkpoints import NO_CHECKPOINTS, Checkpoints
+from fsuae.roms.romfile import read_rom
 from fsuae.whdload.amigaicon import AmigaIconError, read_tool_types
 
 logger = logging.getLogger(__name__)
 
-# Bundled files, relative to the resources directory. The WHDLoad executables are one file per
-# version in WHDLOAD_RESOURCE_DIR, named after the version (Resources/WHDLoad/README.md).
-WHDLOAD_RESOURCE_DIR = "WHDLoad"
-# The WHDLoad version a run uses when the configuration chooses none, as in FS-UAE Launcher.
-DEFAULT_WHDLOAD_VERSION = "18.5"
-UAE_CONFIGURATION_RESOURCE = ("UAE", "uae-configuration")
-# The unmodified SKick archive. Its license only allows redistribution in a totally unchanged
-# state, so the relocation tables are extracted from it at run time (see Resources/SKick).
-SKICK_RESOURCE = ("SKick", "skick346.lha")
+# The WHDLoad version a run uses when neither the configuration nor the settings choose one:
+# fsgameutil's, the same as FS-UAE Launcher's, whose support archives FS-UAE bundles
+# (Resources/WHDLoad/README.md; tests/whdload checks).
+DEFAULT_WHDLOAD_VERSION = DEFAULT_VERSION
+# uae-configuration, relative to a resource root.
+UAE_CONFIGURATION_RESOURCE = "UAE/uae-configuration"
 
-# Kickstart relocation tables for WHDLoad: file name in the SKick archive's `Kickstarts`
-# directory (and in `Devs/Kickstarts` on the hard drive) => SHA-1.
-RELOCATION_TABLES = {
-    "kick33180.A500.RTB": "1d1c557f4a0f5ea88aeb96d68b09f41990340f70",
-    "kick34005.A500.RTB": "209c109855f94c935439b60950d049527d2f2484",
-    "kick40068.A1200.RTB": "1ad1b55e7226bd5cd66def8370a69f19244da796",
-    "kick40068.A4000.RTB": "973b42dcaf8d6cb111484b3c4d3b719b15f6792d",
-}
+_WHDLOAD_VERSION = re.compile(r"^\d+\.\d+$")
 
 # Volume name of the hard drive the run boots from.
 VOLUME_NAME = "WHDLoad"
-
-# lhafile's compress type for directory members.
-LHA_DIRECTORY = b"-lhd-"
 
 # Every file on the hard drive gets a `.uaem` sidecar (FS-UAE's directory filesystem metadata)
 # with these protection bits and this date, as FS-UAE Launcher wrote them. The archive's real
@@ -166,6 +168,27 @@ class KickstartROM(Protocol):
 
 
 @dataclass(frozen=True)
+class WHDLoadPrefs:
+    """WHDLoad's options written to S/WHDLoad.prefs after the commented template (None and False:
+    not written). The delays are in 1/50 s, -1 for a Start button in the splash window."""
+
+    button_wait: bool = False
+    splash_delay: int | None = None
+    config_delay: int | None = None
+
+    def lines(self) -> list[str]:
+        lines = ["ButtonWait"] if self.button_wait else []
+        if self.splash_delay is not None:
+            lines.append(f"SplashDelay={self.splash_delay}")
+        if self.config_delay is not None:
+            lines.append(f"ConfigDelay={self.config_delay}")
+        return lines
+
+
+NO_PREFS = WHDLoadPrefs()
+
+
+@dataclass(frozen=True)
 class WHDLoadRun:
     """The result of preparing a run."""
 
@@ -225,11 +248,23 @@ class SlaveNotFoundError(WHDLoadRunError):
 
 
 class WHDLoadVersionMissingError(WHDLoadRunError):
-    """The WHDLoad version the configuration chooses is not one FS-UAE has."""
+    """The WHDLoad version the configuration chooses (or with `from_setting`, the global setting)
+    is not a WHDLoad version."""
 
-    def __init__(self, version: str) -> None:
+    def __init__(self, version: str, *, from_setting: bool = False) -> None:
         super().__init__(f"WHDLoad {version} is not available")
         self.version = version
+        self.from_setting = from_setting
+
+
+class SupportFilesError(WHDLoadRunError):
+    """The WHDLoad support files cannot be read: a WHDLoad support archive is missing
+    (`SupportArchiveMissing`, which names the folder to put it in and where to get it) or damaged
+    (`SupportFileError`), or uae-configuration is missing (`error` None)."""
+
+    def __init__(self, message: str, error: WHDLoadSupportError | None = None) -> None:
+        super().__init__(message)
+        self.error = error
 
 
 class DamagedArchiveError(WHDLoadRunError):
@@ -246,38 +281,53 @@ def prepare_whdload_run(
     archive_path: str,
     run_dir: str,
     roms: Iterable[KickstartROM],
-    resources_dir: str,
+    resource_roots: Sequence[Path],
 ) -> WHDLoadRun:
     """Prepare a run of a WHDLoad archive.
 
     `run_dir` must be an existing directory without a `DH0` (a new run directory from
     `create_run_dir` has only its lock file); the hard drive is created as `DH0` inside it.
-    `roms` are the Kickstart ROMs known from the ROM scan, and `resources_dir` is FS-UAE's
-    resources directory (with the bundled WHDLoad, `uae-configuration` and SKick archive).
+    `roms` are the Kickstart ROMs known from the ROM scan, and `resource_roots` are the folders
+    the WHDLoad support archives and `uae-configuration` are looked for in
+    (`PathService.resource_roots`).
 
     Raises `NotAWHDLoadArchiveError` (no slave, a root-level `S/Startup-Sequence`, or not an LHA
-    archive) or `KickstartMissingError` before anything is written to `run_dir`. A member that
-    cannot be read raises `DamagedArchiveError`, and a damaged SKick archive a plain
-    `WHDLoadRunError`. All are `WHDLoadRunError`s. On any error, nothing written to `run_dir` is
+    archive), `KickstartMissingError` or `SupportFilesError` (a WHDLoad support archive missing or
+    damaged) before anything is written to `run_dir`. A member that cannot be read raises
+    `DamagedArchiveError`. All are `WHDLoadRunError`s. On any error, nothing written to `run_dir` is
     left behind.
     """
     drive, kickstart_path = _prepare(
-        archive_path, run_dir, roms, resources_dir, KICKSTART_310_A1200
+        archive_path, run_dir, roms, resource_roots, KICKSTART_310_A1200
     )
     assert kickstart_path is not None
     config = _config(kickstart_path, drive.hard_drive_dir)
     return WHDLoadRun(hard_drive_dir=drive.hard_drive_dir, config=config, slave=drive.slave)
 
 
+def whdload_version_in_effect(version: str, default: str = "") -> str:
+    """The WHDLoad version a run uses: the configuration's `version`, else the user's `default`
+    (the global setting), else DEFAULT_WHDLOAD_VERSION. Raises `WHDLoadVersionMissingError` for
+    what is not a version."""
+    from_setting = not version and bool(default)
+    version = version or default or DEFAULT_WHDLOAD_VERSION
+    if not _WHDLOAD_VERSION.match(version):
+        raise WHDLoadVersionMissingError(version, from_setting=from_setting)
+    return version
+
+
 def prepare_whdload_drive(
     archive_path: str,
     run_dir: str,
     roms: Iterable[KickstartROM],
-    resources_dir: str,
+    resource_roots: Sequence[Path],
     arguments: str | None = None,
     *,
     preload: bool = True,
     whdload_version: str = "",
+    support_table: SupportTable = DEFAULT_TABLE,
+    checkpoints: Checkpoints = NO_CHECKPOINTS,
+    prefs: WHDLoadPrefs = NO_PREFS,
 ) -> WHDLoadDrive:
     """Prepare the hard drive of a WHDLoad run, for a configuration that gives the rest (the model
     and its Kickstart): as `prepare_whdload_run`, without its configuration, and so without
@@ -290,23 +340,28 @@ def prepare_whdload_drive(
     raises `SlaveNotFoundError` before anything is written. None chooses as `prepare_whdload_run`
     does.
 
-    `whdload_version` is the WHDLoad version to install ("" for DEFAULT_WHDLOAD_VERSION); one that
-    `whdload_versions` does not list raises `WHDLoadVersionMissingError` before anything is
-    written."""
+    `whdload_version` is the WHDLoad version to install ("" for DEFAULT_WHDLOAD_VERSION); what is
+    not a version raises `WHDLoadVersionMissingError`, and a version whose WHDLoad release archive
+    is not in the resource roots `SupportFilesError`, before anything is written. The support
+    archives are those of `support_table` (fsgameutil.whdloadsupport's). `prefs` are the options
+    S/WHDLoad.prefs sets.
+
+    A checkpoint is reached before each file or directory is written; a cancel there is passed on,
+    with nothing written left behind."""
     drive, _ = _prepare(
-        archive_path, run_dir, roms, resources_dir, None, arguments, preload, whdload_version
+        archive_path,
+        run_dir,
+        roms,
+        resource_roots,
+        None,
+        arguments,
+        preload,
+        whdload_version,
+        support_table,
+        checkpoints,
+        prefs,
     )
     return drive
-
-
-def whdload_versions(resources_dir: str) -> list[str]:
-    """The WHDLoad versions FS-UAE has, oldest first: the bundled executables."""
-    try:
-        names = os.listdir(os.path.join(resources_dir, WHDLOAD_RESOURCE_DIR))
-    except OSError:
-        return []
-    versions = [name for name in names if re.fullmatch(r"\d+(\.\d+)*", name)]
-    return sorted(versions, key=lambda version: [int(part) for part in version.split(".")])
 
 
 def detect_whdload_arguments(archive_path: str) -> str:
@@ -331,18 +386,19 @@ def _prepare(
     archive_path: str,
     run_dir: str,
     roms: Iterable[KickstartROM],
-    resources_dir: str,
+    resource_roots: Sequence[Path],
     kickstart: Kickstart | None,
     arguments: str | None = None,
     preload: bool = True,
     whdload_version: str = "",
+    support_table: SupportTable = DEFAULT_TABLE,
+    checkpoints: Checkpoints = NO_CHECKPOINTS,
+    prefs: WHDLoadPrefs = NO_PREFS,
 ) -> tuple[WHDLoadDrive, str | None]:
     """The hard drive, and the path of `kickstart` (looked up before anything is written)."""
     logger.info("Preparing WHDLoad run of %s in %s", archive_path, run_dir)
     roms = list(roms)
-    whdload_version = whdload_version or DEFAULT_WHDLOAD_VERSION
-    if whdload_version not in whdload_versions(resources_dir):
-        raise WHDLoadVersionMissingError(whdload_version)
+    whdload_version = whdload_version_in_effect(whdload_version)
     logger.info("WHDLoad version: %s", whdload_version)
     with open(archive_path, "rb") as f:
         archive = _Archive(archive_path, f)
@@ -352,32 +408,39 @@ def _prepare(
         else:
             choice = _given_slave(archive, arguments, preload)
         kickstart_path = _find_kickstart(roms, kickstart) if kickstart is not None else None
-        relocation_tables = _read_relocation_tables(os.path.join(resources_dir, *SKICK_RESOURCE))
+        support_files = _read_support_files(whdload_version, resource_roots, support_table)
         kickstart_copies = _find_kickstart_copies(roms)
+
+        total = len(archive.members) + len(support_files) + len(kickstart_copies)
+        written = itertools.count()
+
+        # Before each file or directory is written.
+        def checkpoint() -> None:
+            checkpoints.reach(next(written), total)
 
         drive = _HardDrive(os.path.join(run_dir, "DH0"))
         try:
             for member in archive.members:
+                checkpoint()
                 if member.is_dir:
                     drive.make_dir(member.path)
                 else:
                     drive.write_file(member.path, archive.read(member), member.comment)
 
-            drive.copy_file(
-                "C/WHDLoad", os.path.join(resources_dir, WHDLOAD_RESOURCE_DIR, whdload_version)
-            )
-            drive.copy_file(
-                "C/uae-configuration", os.path.join(resources_dir, *UAE_CONFIGURATION_RESOURCE)
-            )
-            for name, data in relocation_tables.items():
-                drive.write_file(f"Devs/Kickstarts/{name}", data)
+            for path, data in support_files.items():
+                checkpoint()
+                drive.write_file(path, data)
             for name, rom_path in kickstart_copies.items():
-                drive.copy_file(f"Devs/Kickstarts/{name}", rom_path)
-            drive.write_file("S/WHDLoad.prefs", _whdload_prefs())
+                checkpoint()
+                # Decrypted, when the ROM is an encrypted Amiga Forever ROM: WHDLoad reads it as
+                # it is.
+                drive.write_file(f"Devs/Kickstarts/{name}", read_rom(rom_path))
+            drive.write_file("S/WHDLoad.prefs", _whdload_prefs(prefs))
             startup_sequence = _startup_sequence(
                 drive.amiga_dir(choice.directory), choice.arguments
             )
             drive.write_file("S/Startup-Sequence", startup_sequence)
+            checkpoints.finish()
         except BaseException:
             # Leave nothing half-written behind in the run directory.
             shutil.rmtree(drive.root, ignore_errors=True)
@@ -416,8 +479,7 @@ class _Archive:
             if path is None:
                 logger.warning("Skipping archive member with unsafe path %r", info.filename)
                 continue
-            is_dir = info.compress_type == LHA_DIRECTORY
-            self.members.append(_Member(path, is_dir, info.filename, _comment(info.comment)))
+            self.members.append(_Member(path, info.is_dir(), info.filename, _comment(info.comment)))
         self.archive_path = archive_path
 
     def read(self, member: _Member) -> bytes:
@@ -443,10 +505,10 @@ def _comment(comment: str | bytes | None) -> str:
 def _member_path(name: str) -> str | None:
     """Amiga path for an archive member name, or None if it would escape the hard drive.
 
-    lhafile joins directory names with the host's separator, and level 0 headers use
-    backslashes, so both are treated as separators.
+    lhafile separates directories with "/". A backslash, which it keeps in names from Amiga and
+    UNIX archives, is a separator too, as it is on a Windows host.
     """
-    name = name.replace("\\", "/").replace(os.sep, "/")
+    name = name.replace("\\", "/")
     parts = [part for part in name.split("/") if part not in ("", ".")]
     if not parts or ".." in parts:
         return None
@@ -667,34 +729,24 @@ def _find_kickstart_copies(roms: list[KickstartROM]) -> dict[str, str]:
     return copies
 
 
-def _read_relocation_tables(skick_path: str) -> dict[str, bytes]:
-    """Read the relocation tables WHDLoad needs from the SKick archive: name => contents.
-
-    The archive is only read; it stays unmodified in the resources directory.
-    """
+def _read_support_files(
+    version: str, resource_roots: Sequence[Path], table: SupportTable
+) -> dict[str, bytes]:
+    """The support files by their paths on the hard drive: those from the WHDLoad support archives
+    (checked), and uae-configuration."""
     try:
-        with open(skick_path, "rb") as f:
-            lha = LhaFile(f)
-            members = {}
-            for info in lha.infolist():
-                path = _member_path(info.filename)
-                if path is not None:
-                    members[path.lower()] = info.filename
-            tables = {}
-            for name, sha1 in RELOCATION_TABLES.items():
-                member = members.get(f"kickstarts/{name}".lower())
-                data = lha.read(member) if member is not None else None
-                if data is None or hashlib.sha1(data).hexdigest() != sha1:
-                    raise WHDLoadRunError(
-                        f"FS-UAE's SKick archive {skick_path} is damaged: "
-                        f"no valid Kickstarts/{name}"
-                    )
-                tables[name] = data
-    except WHDLoadRunError:
-        raise
-    except Exception as e:
-        raise WHDLoadRunError(f"Cannot read FS-UAE's SKick archive {skick_path}: {e}") from e
-    return tables
+        files = read_support_files(version, roots=resource_roots, table=table)
+    except WHDLoadSupportError as e:
+        raise SupportFilesError(str(e), e) from e
+    path = find_resource(resource_roots, UAE_CONFIGURATION_RESOURCE)
+    if path is None:
+        raise SupportFilesError(f"{UAE_CONFIGURATION_RESOURCE} is not in the resources")
+    try:
+        files["C/uae-configuration"] = path.read_bytes()
+    except OSError as e:
+        raise SupportFilesError(f"Cannot read {path}: {e.strerror or e}") from e
+    logger.info("WHDLoad support files: %s", ", ".join(sorted(files)))
+    return files
 
 
 # --------------------------------------------------------------------------------------------------
@@ -745,11 +797,6 @@ class _HardDrive:
         host_path = self._prepare_file(path)
         with open(host_path, "wb") as f:
             f.write(data)
-        _write_uaem(host_path, comment)
-
-    def copy_file(self, path: str, source: str, comment: str = "") -> None:
-        host_path = self._prepare_file(path)
-        shutil.copyfile(source, host_path)
         _write_uaem(host_path, comment)
 
     def _prepare_file(self, path: str) -> str:
@@ -839,8 +886,9 @@ def _quote_tool_type(tool_type: str) -> str:
     return f'{key}="{value}"' if sep else f'"{tool_type}"'
 
 
-def _whdload_prefs() -> bytes:
-    return DEFAULT_WHDLOAD_PREFS.replace("\n", "\r\n").encode("ISO-8859-1")
+def _whdload_prefs(prefs: WHDLoadPrefs) -> bytes:
+    text = DEFAULT_WHDLOAD_PREFS + "".join(f"{line}\n" for line in prefs.lines())
+    return text.replace("\n", "\r\n").encode("ISO-8859-1")
 
 
 def _startup_sequence(directory: str, arguments: list[str]) -> bytes:

@@ -641,6 +641,12 @@ int get_filesys_unitconfig (struct uae_prefs *p, int index, struct mountedinfo *
 	memset (mi, 0, sizeof (struct mountedinfo));
 	memset (&uitmp, 0, sizeof uitmp);
 	_tcscpy(mi->rootdir, uci->ci.rootdir);
+	if (uci->ci.type == UAEDEV_NET) {
+		mi->size = -1;
+		mi->ismounted = true;
+		mi->ismedia = true;
+		return FILESYS_NET;
+	}
 	if (!ui) {
 		ui = &uitmp;
 		if (uci->ci.type == UAEDEV_DIR) {
@@ -1251,6 +1257,9 @@ static void allocuci (struct uae_prefs *p, int nr, int idx)
 
 static const TCHAR *getunittype(struct uaedev_config_info *uci)
 {
+	if (uci->type == UAEDEV_NET) {
+		return _T("NET");
+	}
 	return uci->type == UAEDEV_CD ? _T("CD") : (uci->type == UAEDEV_TAPE ? _T("TAPE") : _T("HD"));
 }
 
@@ -2677,6 +2686,11 @@ static void delete_aino (Unit *unit, a_inode *aino)
 		return;
 	}
 
+	if (!aino->parent) {
+		write_log(_T("FILESYS: attempting to delete inode '%s' without parent?\n"), aino->nname);
+		return;
+	}
+
 	/* If any ExKeys are currently pointing at us, advance them.  */
 	if (aino->parent->exnext_count > 0) {
 		int i;
@@ -3684,15 +3698,15 @@ static Key *new_key (Unit *unit)
 	return k;
 }
 
-static bool filedir_exists(Unit *unit, a_inode *aino)
+static bool filedir_exists_host_directory(Unit *unit, a_inode *aino)
 {
-	struct mystat statbuf;
-	bool ok = true;
-	if (unit->volflags & MYVOLUMEINFO_ARCHIVE)
-		ok = zfile_stat_archive(aino->nname, &statbuf) != 0;
-	else if (unit->volflags & MYVOLUMEINFO_CDFS)
-		ok = isofs_stat(unit->ui.cdfs_superblock, aino->uniq_external, &statbuf);
-	else {
+	bool ok;
+	// check directory filesystem because it can be modified host side.
+	if (unit->volflags & MYVOLUMEINFO_ARCHIVE) {
+		ok = true;
+	} else if (unit->volflags & MYVOLUMEINFO_CDFS) {
+		ok = true;
+	} else {
 		ok = my_existsfiledir(aino->nname);
 	}
 	return ok;
@@ -3995,7 +4009,7 @@ static void action_lock(TrapContext *ctx, Unit *unit, dpacket *packet)
 		err = ERROR_OBJECT_IN_USE;
 	}
 	if (err == 0) {
-		if (!filedir_exists(unit, a)) {
+		if (!filedir_exists_host_directory(unit, a)) {
 			delete_aino(unit, a);
 			err = ERROR_OBJECT_NOT_AROUND;
 		}
@@ -5021,6 +5035,7 @@ static uae_u32 REGPARAM2 fsmisc_helper(TrapContext *ctx)
 	case 3:
 		uae_u32 t = getlocaltime ();
 		uae_u32 secs = (uae_u32)t - (8 * 365 + 2) * 24 * 60 * 60;
+		write_log("getlocaltime %u %u\n", t, secs);
 		return secs;
 	}
 	return 0;
@@ -7620,7 +7635,14 @@ static void filesys_prepare_reset2 (void)
 			else {
 #endif
 			uae_sem_wait (&uip[i].reset_sync_sem);
+#ifdef FSUAE
+			// Joined, not detached: the thread has signalled that it is returning, and with SDL before
+			// 3.4.22, detaching a thread that returns meanwhile can read its freed SDL_Thread.
+			uae_wait_thread(uip[i].tid);
+			uip[i].tid = BAD_THREAD;
+#else
 			uae_end_thread (&uip[i].tid);
+#endif
 #ifdef FSUAE
 			}
 #endif

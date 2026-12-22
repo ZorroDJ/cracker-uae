@@ -3,6 +3,7 @@ FS-UAE settings (derived settings). Each declares the keys it reads, gets its va
 configuration, is explicit when any of its options is, and returns edits that the caller applies:
 a setting writes nothing itself."""
 
+import logging
 import os
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -24,7 +25,12 @@ from uae.config.configuration import (
     port_mode_key,
 )
 from uae.config.configurationview import ConfigurationView
-from uae.config.liveoperations import DRIVE_DISABLED, last_value
+from uae.config.liveoperations import (
+    DRIVE_DISABLED,
+    SWAP_LIST_KEYS,
+    SWAP_LIST_SIZE,
+    last_value,
+)
 
 # Model-independent options: UAE options with the same value in every base model (a test checks the
 # tables). A line at that value pins nothing, since no model change can change it, so choosing that
@@ -120,6 +126,31 @@ class FloppyDrive:
 
     def revert_edit(self, config: Configuration) -> Edit:
         return Edit.of(Revert(self.key), Revert(self.type_key))
+
+
+class SwapList:
+    """The swap list: the disks a floppy drive's Insert offers, in order (the UAE options
+    diskimage0 to diskimage19; an empty place is skipped)."""
+
+    keys = KeySet.of(options=SWAP_LIST_KEYS)
+
+    def get(self, config: Configuration) -> list[str]:
+        return [path for key in SWAP_LIST_KEYS if (path := config.get(key))]
+
+    def edit(self, config: Configuration, paths: Sequence[str]) -> Edit:
+        """The swap list with these disks, in this order, in the first places (at most
+        SWAP_LIST_SIZE), and the other places removed."""
+        if len(paths) > SWAP_LIST_SIZE:
+            raise ValueError(f"A swap list has at most {SWAP_LIST_SIZE} disks, not {len(paths)}")
+        ops: list[Op] = [Set(key, path) for key, path in zip(SWAP_LIST_KEYS, paths, strict=False)]
+        ops.extend(Revert(key) for key in SWAP_LIST_KEYS[len(paths) :] if config.is_explicit(key))
+        return Edit(tuple(ops))
+
+    def is_explicit(self, config: Configuration) -> bool:
+        return any(config.is_explicit(key) for key in SWAP_LIST_KEYS)
+
+    def revert_edit(self, config: Configuration) -> Edit:
+        return Edit(tuple(Revert(key) for key in SWAP_LIST_KEYS))
 
 
 # The base models with a CD-ROM drive and no floppy drives.
@@ -280,6 +311,23 @@ def whdload_configuration(archive_path: str, arguments: str) -> Configuration:
     config = Configuration(WHDLOAD_MODEL_ID)
     config.apply(Edit(tuple(Set(key, value) for key, value in WHDLOAD_OPTIONS)))
     config.apply(whdload_archive_edit(config, archive_path, arguments))
+    return config
+
+
+# What floppy images dropped on the workspace are played on: the Amiga 500, as it is.
+FLOPPY_MODEL_ID = "A500"
+
+
+def floppy_configuration(paths: Sequence[str]) -> Configuration:
+    """A new configuration that boots the first of these floppy images from DF0, with all of them
+    (the first SWAP_LIST_SIZE) in the swap list."""
+    config = Configuration(FLOPPY_MODEL_ID)
+    config.apply(
+        Edit.combine(
+            FloppyDrive(0).edit(config, paths[0]),
+            SwapList().edit(config, paths[:SWAP_LIST_SIZE]),
+        )
+    )
     return config
 
 
@@ -572,6 +620,43 @@ class GlobalSettings(Protocol):
 # The global setting (FS-UAE Launcher's) that, set to 0, stops PRELOAD from being added to WHDLoad
 # arguments that do not have it.
 WHDLOAD_PRELOAD_SETTING = "whdload_preload"
+
+
+# The global setting with the WHDLoad version a game runs with when its configuration chooses none
+# ("" for FS-UAE's default). Its key is the configuration's (WHDLoadVersion).
+WHDLOAD_VERSION_SETTING = "whdload_version"
+
+
+# The global settings (FS-UAE Launcher's whdload_splash_delay, and two more) for WHDLoad's options
+# in S/WHDLoad.prefs: ButtonWait when 1, and SplashDelay and ConfigDelay (1/50 s, -1 for a Start
+# button) when set.
+WHDLOAD_BUTTON_WAIT_SETTING = "whdload_button_wait"
+WHDLOAD_SPLASH_DELAY_SETTING = "whdload_splash_delay"
+WHDLOAD_CONFIG_DELAY_SETTING = "whdload_config_delay"
+
+
+def whdload_prefs_settings(settings: GlobalSettings) -> tuple[bool, int | None, int | None]:
+    """ButtonWait, SplashDelay and ConfigDelay for S/WHDLoad.prefs from the global settings (None:
+    not set, or not a number from -1, logged)."""
+    return (
+        settings.get(WHDLOAD_BUTTON_WAIT_SETTING) == "1",
+        _whdload_delay(settings, WHDLOAD_SPLASH_DELAY_SETTING),
+        _whdload_delay(settings, WHDLOAD_CONFIG_DELAY_SETTING),
+    )
+
+
+def _whdload_delay(settings: GlobalSettings, key: str) -> int | None:
+    value = settings.get(key)
+    if not value:
+        return None
+    try:
+        delay = int(value)
+    except ValueError:
+        delay = -2
+    if delay < -1:
+        logging.getLogger(__name__).warning("%s = %s is not a number from -1, ignored", key, value)
+        return None
+    return delay
 
 
 def whdload_preload(settings: GlobalSettings) -> bool:

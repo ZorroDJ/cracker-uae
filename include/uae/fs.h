@@ -25,6 +25,14 @@ uae_u8 *cfgfile_save_report(struct uae_prefs *p, size_t *len);
 void uae_fs_restart_with_launch(const char *cfgfile, int launch, const char *base);
 // The launch whose configuration the session runs with (0 before the first).
 int uae_fs_current_launch(void);
+// Stops the session (FS-UAE's stop command): it ends as uae_quit ends it, through the core's normal
+// shutdown (leave_program), and then, instead of quitting, the core calls
+// uae_fs_wait_between_sessions. A restart the core asks for before the session has ended is not
+// made.
+void uae_fs_stop_session(void);
+// Implemented by FS-UAE (od-fs/fs/uae/messages.cpp): the stopped session of the launch has
+// been shut down. Waits for the next start (uae_fs_restart_with_launch) or a quit, and returns.
+void uae_fs_wait_between_sessions(int launch);
 
 // --------- paths ---
 
@@ -36,7 +44,7 @@ void uae_fs_set_session_base(const char *base);
 
 // --------- disk ---
 
-// The disk code tells the floppy requests (od-fs/fsuae/fsuae-floppy.h) where an insertion into a
+// The disk code tells the floppy requests (od-fs/fs/uae/floppy.h) where an insertion into a
 // drive begins and ends, so that a request's outcome is made when the drive has its image, or is
 // empty. An insertion of the path ("" for an eject) begins: it supersedes the request waiting in
 // the drive for another path, and the request queued for this path waits now.
@@ -54,11 +62,32 @@ void uae_fs_floppy_change_made_by(int drive, const char *path, const char *cause
 // one is inserted); disk.cpp.
 bool uae_fs_disk_insertion_waiting(int drive);
 
+// --------- midiemu ---
+
+// The built-in MT-32 (cm32l false) or CM-32L emulation could not be opened (midiemu.cpp's
+// midi_emu_open, when the guest set the MIDI baud rate). rom_folder is the folder the ROMs were
+// looked for in, NULL when none of the folders exists; has_control_rom and has_pcm_rom say whether
+// mt32emu recognised a ROM of each kind there. Sends the mt32-roms session warning for the current
+// launch, once per launch (fs/uae/midi.cpp).
+void uae_fs_midi_emu_open_failed(bool cm32l, const char *rom_folder, bool has_control_rom,
+                                 bool has_pcm_rom);
+
+// --------- caps ---
+
+// The CAPSImg plugin, which .ipf floppy images need, could not be used (caps_win32.cpp's
+// caps_init, when such an image is inserted): it was not found, or (old_library) it is too old.
+// Sends the capsimg-plugin session warning for the current launch, once per launch
+// (fs/uae/plugins.cpp).
+void uae_fs_caps_open_failed(bool old_library);
+
 // --------- bridge ---
 
 
 void uae_fs_begin_frame(float vblank_hz);
 void uae_fs_end_frame();
+// A savestate (or a rewind) has been restored (savestate.cpp's savestate_restore_finish): memory
+// was replaced, between frames.
+void uae_fs_on_state_restored(void);
 // Called around WinUAE's framewait, for the timing trace and the performance graph.
 void uae_fs_begin_framewait(void);
 void uae_fs_end_framewait(void);

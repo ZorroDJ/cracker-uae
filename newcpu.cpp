@@ -2791,6 +2791,10 @@ static int iack_cycle(int nr)
 	if (1) {
 		// non-autovectored
 		if (currprefs.cpu_model >= 68020) {
+			int v = device_check_intrevector(nr);
+			if (v >= 0) {
+				return v;
+			}
 			return vector;
 		}
 		// this is basically normal memory access and takes 4 cycles (without wait states).
@@ -8057,12 +8061,7 @@ void hardware_exception2(uaecptr addr, uae_u32 v, bool read, bool ins, int size)
 	if (currprefs.cpu_model <= 68010 && currprefs.cpu_compatible && HARDWARE_BUS_ERROR_EMULATION) {
 		hardware_bus_error = 1;
 	} else if (currprefs.mmu_model) {
-		if (currprefs.mmu_model == 68030) {
-			 mmu030_hardware_bus_error(addr, v, read, ins, size);
-		} else {
-			mmu_hardware_bus_error(addr, v, read, ins, size);
-		}
-		return;
+		hardware_bus_error = 1;
 	} else {
 		int fc = (regs.s ? 4 : 0) | (ins ? 2 : 1);
 		if (ismoves_nommu) {

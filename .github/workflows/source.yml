@@ -1,8 +1,8 @@
 # The source tarball (make dist), which the OBS packages are built from: bootstrap, configure and
 # make distcheck on Ubuntu 24.04, as a developer there builds (od-fs/build/prepare, with SDL3 from
 # the SDL3 overlay, since Ubuntu 24.04 has no SDL3 packages). The tarball is kept as an artifact.
-# For v* tags, the dist workflow (dist.yml) runs this workflow as a job of its own and puts the
-# tarball in the draft release.
+# For v* tags and pushes to main, the dist workflow (dist.yml) runs this workflow as a job of its own
+# and puts the tarball in the draft release or the dev pre-release.
 #
 # Also runs locally with act (https://github.com/nektos/act), for example:
 #
@@ -11,12 +11,10 @@
 name: Source
 
 on:
-  push:
-    branches: [main]
   pull_request:
     branches: [main]
   workflow_dispatch:
-  # For v* tags, the dist workflow (dist.yml) runs this one, and releases the tarball.
+  # For v* tags and pushes to main, the dist workflow (dist.yml) runs this one.
   workflow_call:
 
 permissions:
@@ -34,7 +32,7 @@ jobs:
       # and make dist names the tarball for it (fs-uae-<version>.tar.gz).
       - uses: actions/checkout@v7
 
-      # The SDL3 overlay (SDL3, SDL3_image and SDL3_ttf built by the env system into the env prefix,
+      # The SDL3 overlay (SDL3 and SDL3_image built by the env system into the env prefix,
       # .build/env/<triplet>), rebuilt only when the env system, the SDL3 recipes or the packages
       # prepare installs change. Saved right after it is built, so that a failing distcheck does
       # not throw it away.
@@ -51,8 +49,7 @@ jobs:
               'od-fs/build/env/linux.txt',
               'od-fs/build/env/scripts/**',
               'od-fs/build/env/packages/sdl3',
-              'od-fs/build/env/packages/sdl3_image',
-              'od-fs/build/env/packages/sdl3_ttf'
+              'od-fs/build/env/packages/sdl3_image'
             ) }}
 
       # Installs the build dependencies, and builds the SDL3 overlay unless it was restored.
